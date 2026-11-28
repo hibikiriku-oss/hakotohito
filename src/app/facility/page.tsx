@@ -36,13 +36,12 @@ export default function FacilityPage() {
           );
         }
 
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
+        await liff.init({ liffId });
 
-        if (!liff.isLoggedIn()) {
-          liff.login();
+        if (!liff.isInClient() && !liff.isLoggedIn()) {
+          liff.login({
+            redirectUri: `${window.location.origin}${window.location.pathname}`,
+          });
           return;
         }
 

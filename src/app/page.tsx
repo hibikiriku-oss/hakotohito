@@ -36,16 +36,13 @@ export default function Home() {
           throw new Error("NEXT_PUBLIC_LIFF_ID が設定されていません。");
         }
 
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
+        await liff.init({ liffId });
 
         if (cancelled) return;
 
-        if (!liff.isLoggedIn()) {
+        if (!liff.isInClient() && !liff.isLoggedIn()) {
           liff.login({
-            redirectUri: window.location.href,
+            redirectUri: `${window.location.origin}${window.location.pathname}`,
           });
           return;
         }
@@ -142,12 +139,6 @@ export default function Home() {
     setRegistering(true);
 
     try {
-      if (!liff.isLoggedIn()) {
-        liff.login({
-          redirectUri: window.location.href,
-        });
-        return;
-      }
 
       const idToken = liff.getIDToken();
 
