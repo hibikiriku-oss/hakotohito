@@ -1,3 +1,4 @@
+
 import "server-only";
 
 const LINE_VERIFY_URL =
@@ -8,6 +9,11 @@ type LineVerifyResponse = {
   aud?: string;
   exp?: number;
   iss?: string;
+};
+
+type LineVerifyErrorResponse = {
+  error?: string;
+  error_description?: string;
 };
 
 export async function verifyLineIdToken(
@@ -40,9 +46,16 @@ export async function verifyLineIdToken(
     });
 
     if (!response.ok) {
-      // LINEから返るエラー本文をログへ残さず、応答ステータスだけを記録する。
+      const errorBody =
+        (await response.json().catch(() => null)) as
+          | LineVerifyErrorResponse
+          | null;
+
       console.error("LINE IDトークン検証失敗", {
         status: response.status,
+        error: errorBody?.error ?? "UNKNOWN",
+        errorDescription:
+          errorBody?.error_description ?? "No error description",
       });
 
       return null;
@@ -74,7 +87,10 @@ export async function verifyLineIdToken(
 
     return { userId: result.sub! };
   } catch (error) {
-    console.error("LINE IDトークン検証エラー:", error instanceof Error ? error.name : "UNKNOWN");
+    console.error(
+      "LINE IDトークン検証エラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
     return null;
   }
 }
