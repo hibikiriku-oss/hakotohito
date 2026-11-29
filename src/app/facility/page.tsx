@@ -71,8 +71,7 @@ export default function FacilityPage() {
           });
 
           if (facilityResponse.status === 404) {
-            const profile = await liff.getProfile();
-            setLineUserId(profile.userId);
+            setLineUserId("");
             return;
           }
 
