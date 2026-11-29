@@ -16,6 +16,31 @@ type LineVerifyErrorResponse = {
   error_description?: string;
 };
 
+type IdTokenPayload = {
+  aud?: string | string[];
+};
+
+// IDトークンのペイロードからaudだけを取り出す。
+// この処理は診断用であり、トークンの正当性を検証するものではない。
+function getIdTokenAudience(
+  idToken: string
+): string | string[] | null {
+  try {
+    const parts = idToken.split(".");
+
+    if (parts.length !== 3) {
+      return null;
+    }
+
+    const payload = Buffer.from(parts[1], "base64url").toString("utf8");
+    const decoded = JSON.parse(payload) as IdTokenPayload;
+
+    return decoded.aud ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifyLineIdToken(
   idToken: string
 ): Promise<{ userId: string } | null> {
@@ -56,6 +81,7 @@ export async function verifyLineIdToken(
         error: errorBody?.error ?? "UNKNOWN",
         errorDescription:
           errorBody?.error_description ?? "No error description",
+        tokenAudience: getIdTokenAudience(idToken),
       });
 
       return null;
@@ -94,3 +120,4 @@ export async function verifyLineIdToken(
     return null;
   }
 }
+
