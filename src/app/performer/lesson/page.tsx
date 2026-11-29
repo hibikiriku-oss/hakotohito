@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LESSON_FEATURE_ENABLED } from "@/lib/feature-flags";
 import liff from "@line/liff";
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 type Performer = {
   id: string;
@@ -44,19 +45,7 @@ type LessonOffer = {
 
 type OfferFilter = "all" | "mine" | "others";
 
-const instrumentOptions = [
-  "ピアノ", "ギター", "ウクレレ", "バイオリン", "ビオラ",
-  "チェロ", "コントラバス", "フルート", "クラリネット",
-  "サックス", "トランペット", "トロンボーン", "リコーダー",
-  "ハーモニカ", "オカリナ", "箏", "尺八", "和太鼓",
-  "打楽器", "声楽・歌",
-];
 
-const genreOptions = [
-  "クラシック", "ポップス", "ジャズ", "演歌・歌謡曲",
-  "童謡・唱歌", "アニメ・ゲーム音楽", "映画音楽",
-  "民謡", "邦楽", "ロック", "フォーク", "ゴスペル",
-];
 
 const levelOptions = ["初心者", "アマ", "プロ"];
 
@@ -173,6 +162,21 @@ export default function LessonListPage() {
       fetchOffers();
     }
   }, [lineUserId, searchKey, fetchOffers]);
+
+  const availableInstrumentOptions = Array.from(
+    new Set([
+      ...instrumentOptions,
+      ...(instrument ? [instrument] : []),
+      ...offers.flatMap((offer) => offer.instruments || []).filter(Boolean),
+    ])
+  );
+  const availableGenreOptions = Array.from(
+    new Set([
+      ...genreOptions,
+      ...(genre ? [genre] : []),
+      ...offers.flatMap((offer) => offer.genres || []).filter(Boolean),
+    ])
+  );
 
   const filteredOffers = offers.filter((offer) => {
     if (offerFilter === "mine") return offer.is_mine;
@@ -334,7 +338,7 @@ export default function LessonListPage() {
               className={inputClass}
             >
               <option value="">すべての楽器</option>
-              {instrumentOptions.map((item) => (
+              {availableInstrumentOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>
@@ -347,12 +351,15 @@ export default function LessonListPage() {
               className={inputClass}
             >
               <option value="">すべてのジャンル</option>
-              {genreOptions.map((item) => (
+              {availableGenreOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>
               ))}
             </select>
+            <p className="text-xs text-gray-500">
+              ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+            </p>
 
             <div className="grid grid-cols-2 gap-2">
               <button

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import liff from "@line/liff";
 import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 type MapItem = {
   id: string;
@@ -42,23 +43,7 @@ type MapSearchResponse = {
   error?: string;
 };
 
-const instrumentOptions = [
-  "ピアノ",
-  "ギター",
-  "ベース",
-  "ドラム",
-  "サックス",
-  "バイオリン",
-  "その他",
-];
 
-const genreOptions = [
-  "ポップス",
-  "ロック",
-  "ジャズ",
-  "クラシック",
-  "その他",
-];
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => {
@@ -124,6 +109,13 @@ export default function PerformerMapPage() {
   const [selectedInstruments, setSelectedInstruments] = useState<string[]>([]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [filtersInitialized, setFiltersInitialized] = useState(false);
+
+  const availableInstrumentOptions = Array.from(
+    new Set([...instrumentOptions, ...selectedInstruments])
+  );
+  const availableGenreOptions = Array.from(
+    new Set([...genreOptions, ...selectedGenres])
+  );
 
   useEffect(() => {
     const values = getInitialSearchValues();
@@ -708,7 +700,7 @@ export default function PerformerMapPage() {
             楽器（複数選択可）
           </strong>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {instrumentOptions.map((instrument) => (
+            {availableInstrumentOptions.map((instrument) => (
               <label key={instrument} style={compactLabelStyle}>
                 <input
                   type="checkbox"
@@ -732,7 +724,7 @@ export default function PerformerMapPage() {
             ジャンル（複数選択可）
           </strong>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {genreOptions.map((genre) => (
+            {availableGenreOptions.map((genre) => (
               <label key={genre} style={compactLabelStyle}>
                 <input
                   type="checkbox"
@@ -749,6 +741,9 @@ export default function PerformerMapPage() {
               </label>
             ))}
           </div>
+          <p style={{ color: "#64748b", fontSize: 11, marginTop: 8 }}>
+            ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+          </p>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

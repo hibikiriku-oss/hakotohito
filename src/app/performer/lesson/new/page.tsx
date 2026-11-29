@@ -4,20 +4,9 @@ import { useEffect, useState } from "react";
 import liff from "@line/liff";
 import { LESSON_FEATURE_ENABLED } from "@/lib/feature-flags";
 import LessonFeatureNotice from "@/components/LessonFeatureNotice";
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
-const instrumentOptions = [
-  "ピアノ", "ギター", "ウクレレ", "バイオリン", "ビオラ",
-  "チェロ", "コントラバス", "フルート", "クラリネット",
-  "サックス", "トランペット", "トロンボーン", "リコーダー",
-  "ハーモニカ", "オカリナ", "箏", "尺八", "和太鼓",
-  "打楽器", "声楽・歌",
-];
 
-const genreOptions = [
-  "クラシック", "ポップス", "ジャズ", "演歌・歌謡曲",
-  "童謡・唱歌", "アニメ・ゲーム音楽", "映画音楽",
-  "民謡", "邦楽", "ロック", "フォーク", "ゴスペル",
-];
 
 const targetLevelOptions = ["初心者", "アマ", "プロ"];
 
@@ -565,6 +554,9 @@ export default function NewLessonOfferPage() {
               placeholder="例：ボサノバ、タンゴ"
               className={inputClass}
             />
+            <p className="text-xs text-gray-500 mt-3">
+              ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+            </p>
           </section>
 
           <section className="bg-white border border-gray-200 rounded-2xl p-5">
