@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import liff from "@line/liff";
 import Link from "next/link";
 type Config = { enabled: boolean; yenPerCoin: number; maxPurchaseYen: number; termsVersion: string };
 export default function CoinPurchasePage() {
+  const router = useRouter();
   const [cancelled, setCancelled] = useState(false); const [token, setToken] = useState(""); const [config, setConfig] = useState<Config | null>(null);
   const [coins, setCoins] = useState("100"); const [accepted, setAccepted] = useState(false); const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false); const [error, setError] = useState(""); const requestKey = useRef("");
@@ -44,7 +46,18 @@ const response = await fetch("/api/stripe/coin-purchase", {
       window.location.assign(data.url);
     } catch (e) { setError(e instanceof Error ? e.message : "決済を開始できませんでした。"); setSubmitting(false); }
   }
-  return <main className="mx-auto max-w-xl p-5"><header className="mb-6"><p className="text-sm text-gray-500">HAKOTOHITO</p><h1 className="mt-1 text-2xl font-bold">コイン購入</h1></header>
+  return <main className="mx-auto max-w-xl p-5">
+    <button
+      type="button"
+      onClick={() => router.push("/coins/history")}
+      className="mb-5 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700"
+    >
+      ← コイン履歴に戻る
+    </button>
+    <header className="mb-6">
+      <p className="text-sm text-gray-500">HAKOTOHITO</p>
+      <h1 className="mt-1 text-2xl font-bold">コイン購入</h1>
+    </header>
     {cancelled && <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">決済はキャンセルされました。コインは付与されていません。</p>}
     {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {loading ? <p>読み込み中…</p> : !config?.enabled ? <section className="rounded-2xl border p-5 text-sm text-gray-600">コイン購入は現在利用できません。</section> : <section className="rounded-2xl border bg-white p-5 shadow-sm">
