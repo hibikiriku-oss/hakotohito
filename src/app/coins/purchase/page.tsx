@@ -14,10 +14,15 @@ export default function CoinPurchasePage() {
     async function initialize() { try {
       const liffId = process.env.NEXT_PUBLIC_LIFF_ID; if (!liffId) throw new Error("LIFF設定がありません。");
       await liff.init({ liffId, withLoginOnExternalBrowser: true }); if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
-      const idToken = liff.getIDToken(); if (!idToken) throw new Error("LINEの本人確認情報を取得できません。");
-      const response = await fetch("/api/stripe/coin-purchase", { headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store" }); const data = await response.json();
+      const accessToken = liff.getAccessToken();
+if (!accessToken) throw new Error("LINEのアクセストークンを取得できません。");
+const response = await fetch("/api/stripe/coin-purchase", {
+  headers: { Authorization: `Bearer ${accessToken}` },
+  cache: "no-store",
+});
+      const data = await response.json();
       if (!response.ok) throw new Error(data.error || "購入設定を取得できませんでした。"); if (!active) return;
-      setToken(idToken); setConfig(data as Config); requestKey.current = crypto.randomUUID();
+      setToken(accessToken); setConfig(data as Config); requestKey.current = crypto.randomUUID();
     } catch (e) { if (active) setError(e instanceof Error ? e.message : "初期化に失敗しました。"); } finally { if (active) setLoading(false); } }
     void initialize(); return () => { active = false; };
   }, []);

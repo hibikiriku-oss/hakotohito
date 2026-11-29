@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 import { getAppBaseUrl, stripeGet, stripeRequest, StripeRequestError } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -39,7 +39,7 @@ function supabaseAdmin() {
 async function getUser(request: NextRequest) {
   const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return null;
-  const verified = await verifyLineIdToken(token);
+  const verified = await verifyLineBearerToken(token);
   if (!verified) return null;
   const { data, error } = await supabaseAdmin()
     .from("users")

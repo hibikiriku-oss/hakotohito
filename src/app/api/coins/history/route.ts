@@ -1,6 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -29,9 +30,9 @@ export async function GET(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization");
     const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const idToken = match?.[1]?.trim() ?? "";
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!idToken) {
+    if (!token) {
       return jsonResponse(
         {
           error:
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return jsonResponse(

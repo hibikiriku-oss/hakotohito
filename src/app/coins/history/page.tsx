@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -22,7 +23,6 @@ const transactionLabels: Record<string, string> = {
   video_reward: "動画報酬",
   purchase_credit: "コイン購入",
   donation_credit: "コイン付与",
-
   performer_reward_fee: "演奏報酬の完了手数料",
   facility_reward_fee: "直接依頼報酬の完了手数料",
   rental_match_fee: "レンタル料の完了手数料",
@@ -49,17 +49,17 @@ export default function CoinHistoryPage() {
           return;
         }
 
-                const idToken = liff.getIDToken();
+        const accessToken = liff.getAccessToken();
 
-        if (!idToken) {
+        if (!accessToken) {
           throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
+            "LINEのアクセストークンを取得できません。再ログインしてください。"
           );
         }
 
         const response = await fetch("/api/coins/history", {
           headers: {
-            Authorization: `Bearer ${idToken}`,
+            Authorization: `Bearer ${accessToken}`,
           },
           cache: "no-store",
         });
