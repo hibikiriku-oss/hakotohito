@@ -54,16 +54,16 @@ export default function FacilityHomePage() {
           return;
         }
 
-        const idToken = liff.getIDToken();
+        const accessToken = liff.getAccessToken();
 
-        if (!idToken) {
+        if (!accessToken) {
           throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
+            "LINEのアクセストークンを取得できません。再ログインしてください。"
           );
         }
 
         const headers = {
-          Authorization: `Bearer ${idToken}`,
+          Authorization: `Bearer ${accessToken}`,
         };
 
         // まず有効なユーザーアカウントを確認
