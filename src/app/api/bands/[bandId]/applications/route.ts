@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineIdToken } from "@/lib/line-auth";
@@ -87,7 +86,7 @@ async function getAuthenticatedPerformer(request: NextRequest) {
 
   const { data: performer, error: performerError } = await supabase
     .from("performers")
-    .select("id")
+    .select("id, status_level")
     .eq("user_id", user.id)
     .maybeSingle();
 
@@ -336,6 +335,144 @@ export async function POST(
       return privateJson(
         { error: "応募メッセージは2000文字以内で入力してください" },
         { status: 400 }
+      );
+    }
+
+    // リーダー権限確認
+    const { data: membership, error: membershipError } =
+      await supabase
+        .from("band_members")
+        .select("role, status")
+        .eq("band_id", bandId)
+        .eq("performer_id", auth.performer.id)
+        .eq("role", "leader")
+        .eq("status", "active")
+        .maybeSingle();
+
+    if (membershipError) {
+      console.error("バンドリーダー権限確認エラー:", membershipError);
+
+      return privateJson(
+        { error: "バンドの権限を確認できませんでした" },
+        { status: 500 }
+      );
+    }
+
+    if (!membership) {
+      return privateJson(
+        { error: "このバンドに応募する権限がありません。リーダーのみ応募できます。" },
+        { status: 403 }
+      );
+    }
+
+    // アクティブなバンドか確認
+    const { data: band, error: bandError } = await supabase
+      .from("bands")
+      .select("id")
+      .eq("id", bandId)
+      .eq("status", "active")
+      .maybeSingle();
+
+    if (bandError) {
+      console.error("バンド状態取得エラー:", bandError);
+
+      return privateJson(
+        { error: "バンド情報を取得できませんでした" },
+        { status: 500 }
+      );
+    }
+
+    if (!band) {
+      return privateJson(
+        { error: "このバンドは現在応募に使用できません" },
+        { status: 403 }
+      );
+    }
+
+    // 案件情報取得
+    const { data: performanceRequest, error: requestError } =
+      await supabase
+        .from("performance_requests")
+        .select("id, status, reward, target_levels, application_deadline")
+        .eq("id", input.requestId)
+        .maybeSingle();
+
+    if (requestError) {
+      console.error("バンド応募の案件取得エラー:", requestError);
+
+      return privateJson(
+        { error: "案件情報を取得できませんでした" },
+        { status: 500 }
+      );
+    }
+
+    if (!performanceRequest) {
+      return privateJson(
+        { error: "案件が見つかりません" },
+        { status: 404 }
+      );
+    }
+
+    // 応募期限・募集状態確認
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Tokyo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const deadline = String(
+      performanceRequest.application_deadline || ""
+    ).slice(0, 10);
+
+    if (!deadline || today > deadline) {
+      return privateJson(
+        { error: "応募期限を過ぎているため、この案件には応募できません" },
+        { status: 400 }
+      );
+    }
+
+    if (performanceRequest.status !== "open") {
+      return privateJson(
+        { error: "この案件は現在応募できません" },
+        { status: 400 }
+      );
+    }
+
+    // 謝礼あり案件はリーダーがアマチュア・プロの場合のみ応募可能
+    const rewardAmount = Number(performanceRequest.reward ?? 0);
+
+    if (
+      Number.isFinite(rewardAmount) &&
+      rewardAmount > 0 &&
+      !["amateur", "pro"].includes(auth.performer.status_level ?? "")
+    ) {
+      return privateJson(
+        {
+          error:
+            "謝礼ありの案件は、バンドリーダー本人がアマチュアまたはプロの場合のみ応募できます。プロフィールの演奏者レベルを確認してください。",
+        },
+        { status: 403 }
+      );
+    }
+
+    // 募集対象レベルの確認（リーダー本人）
+    const targetLevels = performanceRequest.target_levels;
+
+    if (
+      Array.isArray(targetLevels) &&
+      targetLevels.length > 0 &&
+      (
+        !auth.performer.status_level ||
+        !targetLevels.includes(auth.performer.status_level)
+      )
+    ) {
+      return privateJson(
+        {
+          error:
+            "この案件の募集対象とバンドリーダーの演奏者レベルが一致しないため、応募できません。",
+        },
+        { status: 403 }
       );
     }
 

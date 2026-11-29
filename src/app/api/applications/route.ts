@@ -12,7 +12,6 @@ const supabase = createClient(
 const UUID_PATTERN =
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-// 全レスポンスにキャッシュ禁止ヘッダーを設定
 function jsonResponse(
   body: unknown,
   init: ResponseInit = {}
@@ -29,7 +28,6 @@ function jsonResponse(
   });
 }
 
-// 日本時間の今日を YYYY-MM-DD 形式で取得
 function getJapanToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
@@ -45,7 +43,6 @@ function getJapanToday(): string {
   return `${year}-${month}-${day}`;
 }
 
-// LINE IDトークンを取得
 function getBearerToken(request: NextRequest): string | null {
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
@@ -54,13 +51,15 @@ function getBearerToken(request: NextRequest): string | null {
   return token || null;
 }
 
-// DB関数のエラーを利用者向けの安全なメッセージに変換
 function getSafeApplicationError(errorMessage: string): {
   message: string;
   status: number;
 } {
   if (errorMessage === "IDEMPOTENCY_CONFLICT") {
-    return { message: "同じ応募操作IDに異なる内容が指定されました。画面を再読み込みして再度お試しください。", status: 409 };
+    return {
+      message: "同じ応募操作IDに異なる内容が指定されました。画面を再読み込みして再度お試しください。",
+      status: 409,
+    };
   }
 
   if (errorMessage.includes("すでに応募")) {
@@ -163,7 +162,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // LINE本人確認
     const idToken = getBearerToken(request);
 
     if (!idToken) {
@@ -182,10 +180,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // LINEユーザー取得
     const { data: user, error: userError } = await supabase
       .from("users")
-      .select("id")
+      .select("id, status_level")
       .eq("line_user_id", verified.userId)
       .eq("account_status", "active")
       .single();
@@ -197,7 +194,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 演奏者情報取得
     const { data: performer, error: performerError } =
       await supabase
         .from("performers")
@@ -212,7 +208,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 個人名義の応募状態を取得（バンド応募は除外）
     const { data: application, error: applicationError } =
       await supabase
         .from("applications")
@@ -233,6 +228,7 @@ export async function GET(request: NextRequest) {
 
     return jsonResponse({
       success: true,
+      performerStatusLevel: performer.status_level ?? null,
       application: application
         ? {
             id: application.id,
@@ -256,7 +252,6 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    // JSON解析と入力形式確認
     let body: unknown;
 
     try {
@@ -314,10 +309,7 @@ export async function POST(request: NextRequest) {
     const applicationMessage =
       typeof message === "string" ? message : "";
 
-    // ================================================
     // LINE本人確認
-    // ================================================
-
     const idToken = getBearerToken(request);
 
     if (!idToken) {
@@ -340,10 +332,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // LINEユーザー取得
-    // ================================================
-
     const {
       data: user,
       error: userError,
@@ -363,10 +352,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 演奏者情報取得
-    // ================================================
-
     const {
       data: performer,
       error: performerError,
@@ -385,17 +371,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 案件取得
-    // ================================================
-
     const {
       data: performanceRequest,
       error: requestError,
     } = await supabase
       .from("performance_requests")
       .select(
-        "id, status, title, performance_date, start_time, end_time, area, facility_id, target_levels, application_deadline"
+        "id, status, title, performance_date, start_time, end_time, area, facility_id, target_levels, application_deadline, reward"
       )
       .eq("id", requestId)
       .single();
@@ -409,22 +392,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 応募期限確認
-    // ================================================
-
-    // 締切日当日は応募可能。
-    // 日本時間で締切日の翌日になった時点で応募不可。
     const today = getJapanToday();
 
     const applicationDeadline = String(
       performanceRequest.application_deadline || ""
     ).slice(0, 10);
 
-    if (
-      !applicationDeadline ||
-      today > applicationDeadline
-    ) {
+    if (!applicationDeadline || today > applicationDeadline) {
       return jsonResponse(
         {
           error:
@@ -434,10 +409,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 募集中の案件か確認
-    // ================================================
-
     if (performanceRequest.status !== "open") {
       return jsonResponse(
         { error: "この案件は現在応募できません" },
@@ -445,11 +417,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
-    // 募集対象レベルの確認
-    // ================================================
+    // 謝礼あり案件はアマチュア・プロのみ応募可能
+    const rewardAmount = Number(performanceRequest.reward ?? 0);
 
-    // target_levels が NULL または空配列なら制限なし。
+    if (
+      Number.isFinite(rewardAmount) &&
+      rewardAmount > 0 &&
+      !["amateur", "pro"].includes(performer.status_level ?? "")
+    ) {
+      return jsonResponse(
+        {
+          error:
+            "謝礼ありの案件はアマチュア・プロのみ応募できます。プロフィールの演奏者レベルを確認してください。",
+        },
+        { status: 403 }
+      );
+    }
+
+    // 募集対象レベルの確認
     const targetLevels = performanceRequest.target_levels;
 
     if (
@@ -480,11 +465,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 応募登録・コイン消費をDBで一括実行
-    // ================================================
-
-    // operationIdは画面が生成し、通信再送時も同じ値を使う。
     const {
       data: applicationResultData,
       error: applicationResultError,
@@ -521,7 +502,6 @@ export async function POST(request: NextRequest) {
           ? applicationResult.error_message
           : "";
 
-      // 詳細なDBエラーはサーバーログだけに記録する
       console.error("応募一括処理が失敗しました");
 
       const safeError =
@@ -533,10 +513,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ================================================
     // 登録された応募情報を取得
-    // ================================================
-
     const {
       data: savedApplication,
       error: savedApplicationError,
@@ -556,8 +533,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 応募データの取得に失敗しても、
-    // DB側の応募・コイン処理はすでに完了している
     const application = savedApplication ?? {
       id: applicationResult.application_id,
       request_id: requestId,
@@ -568,9 +543,9 @@ export async function POST(request: NextRequest) {
       band_id: null,
     };
 
-    // 通知はapplication_attemptsのDBトリガーで同一トランザクション内にOutbox登録済み。
-    // ここでは即時配信を試みるだけで、失敗分はOutboxの再試行対象として残す。
+    // 通知はDBトリガーでOutbox登録済み
     let notificationSent = false;
+
     if (applicationResult.is_replay !== true) {
       const delivery = await drainLineNotificationOutbox(supabase, 20);
       notificationSent = delivery.sent > 0;
