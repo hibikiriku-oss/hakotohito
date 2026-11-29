@@ -1,14 +1,15 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Context = {
   params: Promise<{ id: string }>;
@@ -46,11 +47,11 @@ export async function GET(
 ) {
   try {
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
+    const token = authorization?.startsWith("Bearer ")
+      ? authorization.slice("Bearer ".length).trim()
       : "";
 
-    if (!idToken) {
+    if (!token) {
       return NextResponse.json(
         { error: "ログインが必要です。LINEでログインしてください。" },
         {
@@ -60,7 +61,7 @@ export async function GET(
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return NextResponse.json(
@@ -169,12 +170,14 @@ export async function GET(
     }
 
     const facilityRelation = data.facilities;
-    const safeFacility = facilityRelation && typeof facilityRelation === "object"
-      ? (() => {
-          const { users: _ownerJoin, ...publicFacility } = facilityRelation as any;
-          return publicFacility;
-        })()
-      : facilityRelation;
+    const safeFacility =
+      facilityRelation && typeof facilityRelation === "object"
+        ? (() => {
+            const { users: _ownerJoin, ...publicFacility } =
+              facilityRelation as any;
+            return publicFacility;
+          })()
+        : facilityRelation;
 
     return NextResponse.json(
       { request: { ...data, facilities: safeFacility } },
@@ -204,11 +207,11 @@ export async function PATCH(
     const { id } = await context.params;
 
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
+    const token = authorization?.startsWith("Bearer ")
+      ? authorization.slice("Bearer ".length).trim()
       : "";
 
-    if (!idToken) {
+    if (!token) {
       return NextResponse.json(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -217,7 +220,7 @@ export async function PATCH(
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return NextResponse.json(
@@ -389,10 +392,7 @@ export async function PATCH(
 
     if (
       participationFee !== null &&
-      (
-        !Number.isInteger(participationFee) ||
-        participationFee < 0
-      )
+      (!Number.isInteger(participationFee) || participationFee < 0)
     ) {
       return NextResponse.json(
         { error: "参加費は0以上の整数で入力してください" },
@@ -558,16 +558,20 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
+
     if (!UUID_PATTERN.test(id)) {
-      return NextResponse.json({ error: "案件IDが正しくありません" }, { status: 400 });
+      return NextResponse.json(
+        { error: "案件IDが正しくありません" },
+        { status: 400 }
+      );
     }
 
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
+    const token = authorization?.startsWith("Bearer ")
+      ? authorization.slice("Bearer ".length).trim()
       : "";
 
-    if (!idToken) {
+    if (!token) {
       return NextResponse.json(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -576,7 +580,7 @@ export async function DELETE(
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return NextResponse.json(
@@ -607,33 +611,85 @@ export async function DELETE(
 
     if (deletionError || !deletion?.success) {
       const errorCode = deletion?.errorCode;
+
       if (errorCode === "not_found") {
-        return NextResponse.json({ error: "案件が見つかりません" }, { status: 404 });
+        return NextResponse.json(
+          { error: "案件が見つかりません" },
+          { status: 404 }
+        );
       }
+
       if (errorCode === "not_owner") {
-        return NextResponse.json({ error: "この案件を削除する権限がありません" }, { status: 403 });
+        return NextResponse.json(
+          { error: "この案件を削除する権限がありません" },
+          { status: 403 }
+        );
       }
+
       if (errorCode === "facility_inactive") {
-        return NextResponse.json({ error: "施設アカウントが現在利用できません" }, { status: 403 });
+        return NextResponse.json(
+          { error: "施設アカウントが現在利用できません" },
+          { status: 403 }
+        );
       }
+
       if (errorCode === "not_open") {
-        return NextResponse.json({ error: "募集中の案件のみ削除できます。募集終了またはマッチング済みの案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          {
+            error:
+              "募集中の案件のみ削除できます。募集終了またはマッチング済みの案件は削除できません。",
+          },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_applications") {
-        return NextResponse.json({ error: "応募履歴がある案件は削除できません。応募状況をご確認ください。" }, { status: 409 });
+        return NextResponse.json(
+          {
+            error:
+              "応募履歴がある案件は削除できません。応募状況をご確認ください。",
+          },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_matches") {
-        return NextResponse.json({ error: "マッチング履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "マッチング履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_application_attempts") {
-        return NextResponse.json({ error: "応募試行履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "応募試行履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "unreviewed_dependency") {
-        console.error("案件削除RPC: 未監査の依存関係またはDELETE triggerを検出しました");
-        return NextResponse.json({ error: "案件の関連データ構造が未確認のため、安全のため削除を中止しました" }, { status: 409 });
+        console.error(
+          "案件削除RPC: 未監査の依存関係またはDELETE triggerを検出しました"
+        );
+
+        return NextResponse.json(
+          {
+            error:
+              "案件の関連データ構造が未確認のため、安全のため削除を中止しました",
+          },
+          { status: 409 }
+        );
       }
-      console.error("案件削除RPCエラー:", deletionError?.message || errorCode);
-      return NextResponse.json({ error: "案件の削除に失敗しました" }, { status: 500 });
+
+      console.error(
+        "案件削除RPCエラー:",
+        deletionError?.message || errorCode
+      );
+
+      return NextResponse.json(
+        { error: "案件の削除に失敗しました" },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({

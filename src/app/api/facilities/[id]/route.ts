@@ -1,6 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -12,7 +13,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    // LINE IDトークンを検証し、ログイン済みの利用者に限定する
+    // LINEトークンを検証し、ログイン済みの利用者に限定する
     const authorization = request.headers.get("authorization");
     const token = authorization?.startsWith("Bearer ")
       ? authorization.slice(7).trim()
@@ -25,7 +26,7 @@ export async function GET(
       );
     }
 
-    const verified = await verifyLineIdToken(token);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return NextResponse.json(
@@ -59,6 +60,7 @@ export async function GET(
 
     if (facilityError) {
       console.error("Facility lookup failed:", facilityError);
+
       return NextResponse.json(
         { error: "施設情報の取得に失敗しました。" },
         { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -94,7 +96,11 @@ export async function GET(
       .maybeSingle();
 
     if (favoriteError) {
-      console.error("Facility favorite lookup failed:", favoriteError.code ?? "UNKNOWN");
+      console.error(
+        "Facility favorite lookup failed:",
+        favoriteError.code ?? "UNKNOWN"
+      );
+
       return NextResponse.json(
         { error: "お気に入り状態の取得に失敗しました。" },
         { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -108,7 +114,11 @@ export async function GET(
       .eq("facility_id", facility.id);
 
     if (requestsError) {
-      console.error("Facility performance requests lookup failed:", requestsError);
+      console.error(
+        "Facility performance requests lookup failed:",
+        requestsError
+      );
+
       return NextResponse.json(
         { error: "レビュー情報の取得に失敗しました。" },
         { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -131,6 +141,7 @@ export async function GET(
 
       if (matchesError) {
         console.error("Completed matches lookup failed:", matchesError);
+
         return NextResponse.json(
           { error: "レビュー情報の取得に失敗しました。" },
           { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -158,6 +169,7 @@ export async function GET(
 
       if (reviewsError) {
         console.error("Reviews lookup failed:", reviewsError);
+
         return NextResponse.json(
           { error: "レビュー情報の取得に失敗しました。" },
           { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -199,6 +211,7 @@ export async function GET(
     );
   } catch (error) {
     console.error("Facility API error:", error);
+
     return NextResponse.json(
       { error: "施設情報の取得中にエラーが発生しました。" },
       { status: 500, headers: { "Cache-Control": "no-store" } }
