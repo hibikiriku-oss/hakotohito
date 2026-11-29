@@ -313,13 +313,16 @@ export async function PATCH(request: NextRequest) {
 
     const { data: facility, error: facilityError } = await supabase
       .from("facilities")
-      .update({
-        name,
-        facility_type: facilityType,
-        address,
-        description,
-      })
-      .eq("user_id", auth.user.id)
+      .upsert(
+        {
+          user_id: auth.user.id,
+          name,
+          facility_type: facilityType,
+          address,
+          description,
+        },
+        { onConflict: "user_id" }
+      )
       .select("id, user_id, name, facility_type, address, description")
       .single();
 

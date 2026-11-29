@@ -69,6 +69,15 @@ export default function FacilityProfileEditPage() {
 
         const data = await response.json();
 
+        if (response.status === 404) {
+          setName("");
+          setFacilityType("");
+          setAddress("");
+          setDescription("");
+          setAvatarType("line");
+          return;
+        }
+
         if (!response.ok) {
           throw new Error(
             data.error || "施設プロフィールの取得に失敗しました"

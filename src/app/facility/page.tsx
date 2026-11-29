@@ -64,6 +64,22 @@ export default function FacilityPage() {
           return;
         }
         if (accountData.user.user_type === "facility") {
+          const facilityResponse = await fetch("/api/facilities", {
+            method: "GET",
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: "no-store",
+          });
+
+          if (facilityResponse.status === 404) {
+            const profile = await liff.getProfile();
+            setLineUserId(profile.userId);
+            return;
+          }
+
+          if (!facilityResponse.ok) {
+            throw new Error("施設プロフィールの確認に失敗しました");
+          }
+
           window.location.replace("/facility/home");
           return;
         }
