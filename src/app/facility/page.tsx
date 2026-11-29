@@ -89,10 +89,14 @@ export default function FacilityPage() {
         const profile = await liff.getProfile();
 
         setLineUserId(profile.userId);
-      } catch (error) {
-        console.error("LIFF初期化エラー");
-        alert("LINE情報の取得に失敗しました");
-      }
+        } catch (error) {
+          console.error("Facility LIFF initialization failed:", error);
+          alert(
+            error instanceof Error
+              ? `LINE初期化エラー: ${error.message}`
+              : "LINE初期化中に不明なエラーが発生しました"
+          );
+        }
     }
 
     initLiff();
