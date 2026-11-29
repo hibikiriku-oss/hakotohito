@@ -208,7 +208,7 @@ export async function POST(request: NextRequest) {
     const baseUrl = getAppBaseUrl();
     const params = new URLSearchParams();
     params.set("mode", "payment");
-    params.set("payment_method_types[0]", "card");
+    params.set("allowed_payment_method_types[0]", "card");
     params.set("line_items[0][price_data][currency]", "jpy");
     params.set("line_items[0][price_data][unit_amount]", String(order.amount_jpy));
     params.set("line_items[0][price_data][product_data][name]", "Hakotohito コイン購入");
