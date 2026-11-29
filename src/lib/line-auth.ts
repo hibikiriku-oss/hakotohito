@@ -28,32 +28,7 @@ type LineProfileResponse = {
   userId?: string;
 };
 
-type IdTokenPayload = {
-  aud?: string | string[];
-};
-
-// IDトークンのペイロードからaudだけを取り出す。
-// 診断用であり、トークンの正当性を検証するものではない。
-function getIdTokenAudience(
-  idToken: string
-): string | string[] | null {
-  try {
-    const parts = idToken.split(".");
-
-    if (parts.length !== 3) {
-      return null;
-    }
-
-    const payload = Buffer.from(parts[1], "base64url").toString("utf8");
-    const decoded = JSON.parse(payload) as IdTokenPayload;
-
-    return decoded.aud ?? null;
-  } catch {
-    return null;
-  }
-}
-
-// 既存のIDトークン検証。新規登録・既存処理で引き続き使用する。
+// IDトークンをLINE公式APIで検証する。
 export async function verifyLineIdToken(
   idToken: string
 ): Promise<{ userId: string } | null> {
@@ -64,7 +39,6 @@ export async function verifyLineIdToken(
       hasChannelId: Boolean(channelId),
       hasIdToken: Boolean(idToken),
     });
-
     return null;
   }
 
@@ -94,7 +68,6 @@ export async function verifyLineIdToken(
         error: errorBody?.error ?? "UNKNOWN",
         errorDescription:
           errorBody?.error_description ?? "No error description",
-        tokenAudience: getIdTokenAudience(idToken),
       });
 
       return null;
@@ -134,7 +107,7 @@ export async function verifyLineIdToken(
   }
 }
 
-// アクセストークン検証。LINE公式APIからユーザーIDを取得する。
+// アクセストークンをLINE公式APIで検証し、ユーザーIDを取得する。
 export async function verifyLineAccessToken(
   accessToken: string
 ): Promise<{ userId: string } | null> {
@@ -214,8 +187,8 @@ export async function verifyLineAccessToken(
   }
 }
 
-// Bearerトークンの形式に応じて検証方式を切り替える。
-// JWT形式はIDトークン、それ以外はアクセストークンとして検証する。
+// BearerトークンをIDトークンとして検証し、
+// 失敗した場合はアクセストークンとして検証する。
 export async function verifyLineBearerToken(
   token: string
 ): Promise<{ userId: string } | null> {
@@ -225,9 +198,16 @@ export async function verifyLineBearerToken(
 
   const parts = token.split(".");
 
+  // JWT形式なら、まずIDトークンとして検証する。
   if (parts.length === 3) {
-    return verifyLineIdToken(token);
+    const idTokenResult = await verifyLineIdToken(token);
+
+    if (idTokenResult) {
+      return idTokenResult;
+    }
   }
 
+  // IDトークンでない場合、またはIDトークン検証に失敗した場合、
+  // LINE公式APIでアクセストークンとして検証する。
   return verifyLineAccessToken(token);
 }
