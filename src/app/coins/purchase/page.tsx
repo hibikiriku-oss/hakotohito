@@ -49,7 +49,11 @@ const response = await fetch("/api/stripe/coin-purchase", {
   return <main className="mx-auto max-w-xl p-5">
     <button
       type="button"
-      onClick={() => router.push("/coins/history")}
+      onClick={() =>
+        router.push(
+          `/coins/history${window.location.search}`
+        )
+      }
       className="mb-5 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700"
     >
       ← コイン履歴に戻る
