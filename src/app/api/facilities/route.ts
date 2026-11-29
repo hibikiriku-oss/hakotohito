@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -13,7 +13,7 @@ function privateJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(body, { ...init, headers });
 }
 
-function getIdToken(request: NextRequest) {
+function getBearerToken(request: NextRequest) {
   const authorization = request.headers.get("authorization");
 
   return authorization?.startsWith("Bearer ")
@@ -22,9 +22,9 @@ function getIdToken(request: NextRequest) {
 }
 
 async function getFacilityUser(request: NextRequest) {
-  const idToken = getIdToken(request);
+  const token = getBearerToken(request);
 
-  if (!idToken) {
+  if (!token) {
     return {
       error: "LINEの本人確認情報がありません。再ログインしてください。",
       status: 401,
@@ -32,7 +32,7 @@ async function getFacilityUser(request: NextRequest) {
     };
   }
 
-  const verified = await verifyLineIdToken(idToken);
+  const verified = await verifyLineBearerToken(token);
 
   if (!verified) {
     return {
@@ -285,6 +285,7 @@ export async function PATCH(request: NextRequest) {
         : "";
 
     const avatarType = body.avatarType;
+
     const avatarEmoji =
       typeof body.avatarEmoji === "string"
         ? body.avatarEmoji.trim()
