@@ -3,6 +3,8 @@ import "server-only";
 
 const LINE_VERIFY_URL =
   "https://api.line.me/oauth2/v2.1/verify";
+const LINE_PROFILE_URL =
+  "https://api.line.me/v2/profile";
 
 type LineVerifyResponse = {
   sub?: string;
@@ -16,12 +18,22 @@ type LineVerifyErrorResponse = {
   error_description?: string;
 };
 
+type LineAccessTokenVerifyResponse = {
+  client_id?: string;
+  expires_in?: number;
+  scope?: string;
+};
+
+type LineProfileResponse = {
+  userId?: string;
+};
+
 type IdTokenPayload = {
   aud?: string | string[];
 };
 
 // IDトークンのペイロードからaudだけを取り出す。
-// この処理は診断用であり、トークンの正当性を検証するものではない。
+// 診断用であり、トークンの正当性を検証するものではない。
 function getIdTokenAudience(
   idToken: string
 ): string | string[] | null {
@@ -41,6 +53,7 @@ function getIdTokenAudience(
   }
 }
 
+// 既存のIDトークン検証。新規登録・既存処理で引き続き使用する。
 export async function verifyLineIdToken(
   idToken: string
 ): Promise<{ userId: string } | null> {
@@ -121,3 +134,100 @@ export async function verifyLineIdToken(
   }
 }
 
+// アクセストークン検証。LINE公式APIからユーザーIDを取得する。
+export async function verifyLineAccessToken(
+  accessToken: string
+): Promise<{ userId: string } | null> {
+  const channelId = process.env.LINE_LOGIN_CHANNEL_ID;
+
+  if (!channelId || !accessToken) {
+    console.error("LINEアクセストークン検証を開始できません", {
+      hasChannelId: Boolean(channelId),
+      hasAccessToken: Boolean(accessToken),
+    });
+    return null;
+  }
+
+  try {
+    const verifyUrl = new URL(LINE_VERIFY_URL);
+    verifyUrl.searchParams.set("access_token", accessToken);
+
+    const verifyResponse = await fetch(verifyUrl.toString(), {
+      method: "GET",
+      cache: "no-store",
+    });
+
+    if (!verifyResponse.ok) {
+      console.error("LINEアクセストークン検証失敗", {
+        status: verifyResponse.status,
+      });
+      return null;
+    }
+
+    const verifyResult =
+      (await verifyResponse.json()) as LineAccessTokenVerifyResponse;
+
+    if (
+      verifyResult.client_id !== channelId ||
+      typeof verifyResult.expires_in !== "number" ||
+      verifyResult.expires_in <= 0
+    ) {
+      console.error("LINEアクセストークン検証条件不一致", {
+        channelMatches: verifyResult.client_id === channelId,
+        hasValidExpiration:
+          typeof verifyResult.expires_in === "number" &&
+          verifyResult.expires_in > 0,
+      });
+      return null;
+    }
+
+    const profileResponse = await fetch(LINE_PROFILE_URL, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      cache: "no-store",
+    });
+
+    if (!profileResponse.ok) {
+      console.error("LINEプロフィール取得失敗", {
+        status: profileResponse.status,
+      });
+      return null;
+    }
+
+    const profile =
+      (await profileResponse.json()) as LineProfileResponse;
+
+    if (!profile.userId) {
+      console.error("LINEプロフィールにユーザーIDがありません");
+      return null;
+    }
+
+    return { userId: profile.userId };
+  } catch (error) {
+    console.error(
+      "LINEアクセストークン検証エラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
+    return null;
+  }
+}
+
+// Bearerトークンの形式に応じて検証方式を切り替える。
+// JWT形式はIDトークン、それ以外はアクセストークンとして検証する。
+export async function verifyLineBearerToken(
+  token: string
+): Promise<{ userId: string } | null> {
+  if (!token) {
+    return null;
+  }
+
+  const parts = token.split(".");
+
+  if (parts.length === 3) {
+    return verifyLineIdToken(token);
+  }
+
+  return verifyLineAccessToken(token);
+}

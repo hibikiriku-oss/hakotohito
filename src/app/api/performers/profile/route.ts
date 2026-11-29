@@ -1,6 +1,10 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  verifyLineBearerToken,
+  verifyLineIdToken,
+} from "@/lib/line-auth";
 import { normalizeRequiredStringArray } from "@/lib/profile-input";
 
 const supabase = createClient(
@@ -20,11 +24,11 @@ function privateJson(body: unknown, init?: ResponseInit) {
 export async function GET(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
+    const bearerToken = authorization?.startsWith("Bearer ")
       ? authorization.slice("Bearer ".length)
       : "";
 
-    if (!idToken) {
+    if (!bearerToken) {
       return privateJson(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -33,9 +37,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(bearerToken);
 
-    if (!verified) {
+    if (!verified?.userId) {
       return privateJson(
         {
           error: "LINEの本人確認に失敗しました。再ログインしてください。",
@@ -46,7 +50,6 @@ export async function GET(request: NextRequest) {
 
     const lineUserId = verified.userId;
 
-    // LINEユーザー取得
     const { data: user, error: userError } = await supabase
       .from("users")
       .select("id")
@@ -63,7 +66,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 演奏者プロフィール取得
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select(
@@ -81,7 +83,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 既存データで areas が空の場合は、従来の area を利用する
     const areas =
       Array.isArray(performer.areas) && performer.areas.length > 0
         ? performer.areas
@@ -143,8 +144,6 @@ export async function PATCH(request: NextRequest) {
     const name =
       typeof body.name === "string" ? body.name.trim() : "";
 
-    // areas が送られた場合は複数エリアとして処理する。
-    // 旧バージョンから area だけ送られた場合にも対応する。
     const rawAreas: unknown[] = Array.isArray(body.areas)
       ? body.areas
       : typeof body.area === "string"
@@ -156,7 +155,6 @@ export async function PATCH(request: NextRequest) {
       .map((item) => item.trim())
       .filter((item, index, array) => item.length > 0 && array.indexOf(item) === index);
 
-    // 従来の area カラムには先頭の活動エリアを保存する
     const area = areas[0] ?? "";
 
     const bio =
@@ -183,7 +181,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // 演奏レベルの値を厳密にチェック
     if (!["beginner", "amateur", "pro"].includes(statusLevel)) {
       return privateJson(
         { error: "演奏レベルの指定が正しくありません" },
@@ -191,7 +188,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // LINEユーザー取得
     const { data: user, error: userError } = await supabase
       .from("users")
       .select("id")
@@ -208,7 +204,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // このLINEユーザーの演奏者プロフィールを取得
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id")
@@ -224,7 +219,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // プロフィール更新
     const { data: updatedPerformer, error: updateError } = await supabase
       .from("performers")
       .update({

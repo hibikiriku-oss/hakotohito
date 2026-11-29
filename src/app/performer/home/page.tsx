@@ -192,16 +192,16 @@ export default function PerformerHomePage() {
           return;
         }
 
-        const idToken = liff.getIDToken();
+        const accessToken = liff.getAccessToken();
 
-        if (!idToken) {
+        if (!accessToken) {
           throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
+            "LINEのアクセストークンを取得できません。再ログインしてください。"
           );
         }
 
         const headers = {
-          Authorization: `Bearer ${idToken}`,
+          Authorization: `Bearer ${accessToken}`,
         };
 
         // まず有効なユーザーアカウントを確認
@@ -248,10 +248,12 @@ export default function PerformerHomePage() {
           headers,
           cache: "no-store",
         });
+
         if (performerResponse.status === 404) {
           window.location.replace("/performer");
           return;
         }
+
         if (!performerResponse.ok) {
           const performerData = await performerResponse.json().catch(() => ({}));
           throw new Error(
@@ -421,13 +423,14 @@ export default function PerformerHomePage() {
             </div>
 
             <button
-                type="button"
-                onClick={() => router.push("/coins/purchase")}
-                className="rounded-lg border px-3 py-2 text-sm font-bold"
-              >
-                コイン購入
-              </button>
-              <button
+              type="button"
+              onClick={() => router.push("/coins/purchase")}
+              className="rounded-lg border px-3 py-2 text-sm font-bold"
+            >
+              コイン購入
+            </button>
+
+            <button
               type="button"
               onClick={() => router.push("/coins/history")}
               className="shrink-0 rounded-full border border-amber-200 bg-white px-3 py-2 text-sm font-bold text-amber-600 shadow-sm active:bg-amber-50"
