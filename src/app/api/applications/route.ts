@@ -197,7 +197,7 @@ export async function GET(request: NextRequest) {
     const { data: performer, error: performerError } =
       await supabase
         .from("performers")
-        .select("id")
+        .select("id, status_level")
         .eq("user_id", user.id)
         .single();
 
