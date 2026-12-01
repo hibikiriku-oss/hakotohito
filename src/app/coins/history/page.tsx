@@ -91,12 +91,7 @@ export default function CoinHistoryPage() {
   return (
     <main className="min-h-screen bg-gray-50">
       <div className="mx-auto min-h-screen max-w-md px-4 py-6">
-        <button
-          onClick={() => router.back()}
-          className="mb-5 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700"
-        >
-          ← 戻る
-        </button>
+        <button onClick={() => router.push("/")} className="mb-5 inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 hover:shadow">⌂ ホームへ戻る</button>
 
         <header>
           <p className="text-sm font-medium text-gray-500">

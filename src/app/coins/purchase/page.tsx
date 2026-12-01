@@ -44,7 +44,7 @@ const response = await fetch("/api/stripe/coin-purchase", {
       window.location.assign(data.url);
     } catch (e) { setError(e instanceof Error ? e.message : "決済を開始できませんでした。"); setSubmitting(false); }
   }
-  return <main className="mx-auto max-w-xl p-5"><header className="mb-6"><p className="text-sm text-gray-500">HAKOTOHITO</p><Link href="/coins/history" className="mt-3 inline-block text-sm underline">戻る</Link><h1 className="mt-1 text-2xl font-bold">コイン購入</h1></header>
+  return <main className="mx-auto max-w-xl p-5"><header className="mb-6"><p className="text-sm text-gray-500">HAKOTOHITO</p><Link href="/coins/history" className="mt-4 inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-5 py-3 text-sm font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 hover:shadow">← コイン履歴へ</Link><h1 className="mt-1 text-2xl font-bold">コイン購入</h1></header>
     {cancelled && <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">決済はキャンセルされました。コインは付与されていません。</p>}
     {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
     {loading ? <p>読み込み中…</p> : !config?.enabled ? <section className="rounded-2xl border p-5 text-sm text-gray-600">{config?.disabledReason === "financial_hold" ? "決済内容の確認中のため、コイン購入と利用を一時停止しています。運営へお問い合わせください。" : "コイン購入は現在利用できません。"}</section> : <section className="rounded-2xl border bg-white p-5 shadow-sm">
