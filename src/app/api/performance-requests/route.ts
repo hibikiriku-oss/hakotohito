@@ -511,7 +511,7 @@ export async function GET(request: NextRequest) {
     });
 
     // ログイン中の演奏者の応募状況を取得
-    let requestsWithApplicationStatus = requests.map((item) => ({
+    let requestsWithApplicationStatus: Array<(typeof requests)[number] & { application_status: string | null }> = requests.map((item) => ({
       ...item,
       application_status: null as string | null,
     }));

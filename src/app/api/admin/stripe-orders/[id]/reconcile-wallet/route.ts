@@ -41,6 +41,7 @@ type Order = {
   id: string; payer_user_id: string; amount_jpy: number; coin_amount: number;
   stripe_payment_intent_id: string | null; stripe_checkout_session_id: string | null;
   stripe_dispute_id: string | null; stripe_dispute_status: string | null;
+  stripe_disputed_amount_jpy: number | null;
   stripe_dispute_funds_state: string | null;
 };
 
