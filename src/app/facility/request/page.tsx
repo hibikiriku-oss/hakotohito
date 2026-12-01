@@ -382,7 +382,7 @@ export default function FacilityRequestPage() {
                 className={inputClass}
               >
                 <option value="performance">演奏案件</option>
-                <option value="live">ライブ・フェス</option>
+                <option value="live">イベント</option>
                 <option value="session">セッション</option>
                 <option value="rental">レンタル（演奏者が施設を借りる）</option>
               </select>

@@ -49,8 +49,8 @@ const EMPTY_OPTIONS: FilterOptions = {
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   performance: "オファー",
-  live: "ライブ・フェス募集",
-  festival: "ライブ・フェス募集",
+  live: "イベント募集",
+  festival: "イベント募集",
   session: "セッション募集",
   rental: "施設レンタル",
 };
@@ -437,7 +437,7 @@ export default function PerformerRequestsPage() {
               <p className="mt-2 text-sm leading-6 text-gray-500">
                 {requestType === "performance"
                   ? "自分に合ったオファーを探しましょう。"
-                  : "ライブ・フェス・セッション・施設レンタルの募集を探しましょう。"}
+                  : "イベント・セッション・施設レンタルの募集を探しましょう。"}
               </p>
             </div>
             <div className="shrink-0 rounded-full border border-gray-200 bg-white px-3 py-1.5">

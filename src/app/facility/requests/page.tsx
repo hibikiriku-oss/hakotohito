@@ -54,7 +54,7 @@ const REQUEST_TYPE_OPTIONS: {
 }[] = [
   { value: "all", label: "すべて" },
   { value: "performance", label: "演奏案件" },
-  { value: "live", label: "ライブ・フェス" },
+  { value: "live", label: "イベント" },
   { value: "session", label: "セッション" },
   { value: "rental", label: "レンタル" },
 ];
