@@ -111,6 +111,12 @@ export default function CoinHistoryPage() {
           <p className="mt-2 text-sm text-gray-600">
             1コイン = 10円相当
           </p>
+          <button
+            onClick={() => router.push("/coins/purchase" + window.location.search)}
+            className="mt-4 w-full rounded-xl bg-black px-4 py-3 text-sm font-bold text-white"
+          >
+            コインを購入する
+          </button>
         </header>
 
         <section className="mt-6">
