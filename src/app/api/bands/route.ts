@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -19,9 +19,9 @@ const supabase =
 async function getAuthenticatedPerformer(request: NextRequest) {
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+  const token = match?.[1]?.trim();
 
-  if (!idToken) {
+  if (!token) {
     return {
       error: privateJson(
         { error: "LINEの認証情報がありません。再ログインしてください" },
@@ -30,7 +30,7 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     };
   }
 
-  const verified = await verifyLineIdToken(idToken);
+  const verified = await verifyLineBearerToken(token);
 
   if (!verified) {
     return {

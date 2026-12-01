@@ -1,7 +1,6 @@
 
 "use client";
 
-import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import liff from "@line/liff";
@@ -134,14 +133,18 @@ export default function PerformerMatchesPage() {
           return;
         }
 
-        const profile = await liff.getProfile();
+const accessToken = liff.getAccessToken();
 
-        const response = await fetch("/api/performer/matches", {
-          headers: {
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-          },
-          cache: "no-store",
-        });
+if (!accessToken) {
+  throw new Error("LINEアクセストークンを取得できません。画面を開き直してください。");
+}
+
+const response = await fetch("/api/performer/matches", {
+  headers: {
+    Authorization: `Bearer ${accessToken}`,
+  },
+  cache: "no-store",
+});
 
         const data = await response.json();
 

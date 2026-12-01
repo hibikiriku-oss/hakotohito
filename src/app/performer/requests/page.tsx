@@ -49,8 +49,8 @@ const EMPTY_OPTIONS: FilterOptions = {
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   performance: "オファー",
-  live: "ライブ募集",
-  festival: "フェス募集",
+  live: "ライブ・フェス募集",
+  festival: "ライブ・フェス募集",
   session: "セッション募集",
   rental: "施設レンタル",
 };

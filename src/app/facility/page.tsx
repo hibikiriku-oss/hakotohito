@@ -31,7 +31,9 @@ export default function FacilityPage() {
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
 
         if (!liffId) {
-          throw new Error("NEXT_PUBLIC_LIFF_IDが設定されていません");
+          throw new Error(
+            "NEXT_PUBLIC_LIFF_IDが設定されていません"
+          );
         }
 
         await liff.init({ liffId });
@@ -43,72 +45,38 @@ export default function FacilityPage() {
           return;
         }
 
-        const accessToken = liff.getAccessToken();
-
-        if (!accessToken) {
-          throw new Error(
-            "LINEの認証情報を取得できません。再ログインしてください。"
-          );
-        }
-
+        const idToken = liff.getIDToken();
+        if (!idToken) throw new Error("LINEの本人確認情報を取得できません。再ログインしてください。");
         const accountResponse = await fetch("/api/users", {
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: { Authorization: `Bearer ${idToken}` },
           cache: "no-store",
         });
-
         if (accountResponse.status === 404) {
           window.location.replace("/");
           return;
         }
-
         const accountData = await accountResponse.json().catch(() => ({}));
-
         if (!accountResponse.ok || !accountData.user) {
-          throw new Error(
-            accountData.error || "アカウント状態を確認できません。"
-          );
+          throw new Error(accountData.error || "アカウント状態を確認できません。");
         }
-
         if (accountData.user.account_status === "pending_approval") {
           window.location.replace("/lobby");
           return;
         }
-
         if (accountData.user.user_type === "facility") {
-          const facilityResponse = await fetch("/api/facilities", {
-            method: "GET",
-            headers: { Authorization: `Bearer ${accessToken}` },
-            cache: "no-store",
-          });
-
-          if (facilityResponse.status === 404) {
-            setLineUserId("");
-            return;
-          }
-
-          if (!facilityResponse.ok) {
-            throw new Error("施設プロフィールの確認に失敗しました");
-          }
-
           window.location.replace("/facility/home");
           return;
         }
-
         if (accountData.user.user_type === "performer") {
           window.location.replace("/performer/home");
           return;
         }
-
         const profile = await liff.getProfile();
+
         setLineUserId(profile.userId);
       } catch (error) {
-        console.error("Facility LIFF initialization failed:", error);
-
-        alert(
-          error instanceof Error
-            ? `LINE初期化エラー: ${error.message}`
-            : "LINE初期化中に不明なエラーが発生しました"
-        );
+        console.error("LIFF初期化エラー");
+        alert("LINE情報の取得に失敗しました");
       }
     }
 
@@ -128,11 +96,11 @@ export default function FacilityPage() {
       return;
     }
 
-    const accessToken = liff.getAccessToken();
+    const idToken = liff.getIDToken();
 
-    if (!accessToken) {
+    if (!idToken) {
       alert(
-        "LINEの認証情報を取得できません。再ログインしてください。"
+        "LINEの本人確認情報を取得できません。再ログインしてください。"
       );
       return;
     }
@@ -144,7 +112,7 @@ export default function FacilityPage() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
           name,
@@ -164,13 +132,10 @@ export default function FacilityPage() {
       }
 
       alert("施設プロフィールを登録しました！");
+
       window.location.href = "/facility/home";
     } catch (error) {
-      console.error(
-        "施設プロフィール登録エラー:",
-        error instanceof Error ? error.name : "UnknownError"
-      );
-
+      console.error("施設プロフィール登録エラー:", error instanceof Error ? error.name : "UnknownError");
       alert("通信エラーが発生しました");
     } finally {
       setLoading(false);
@@ -233,13 +198,17 @@ export default function FacilityPage() {
                 <div>
                   <label className="block text-sm font-bold text-gray-800 mb-2">
                     施設名
-                    <span className="text-red-500 ml-1">*</span>
+                    <span className="text-red-500 ml-1">
+                      *
+                    </span>
                   </label>
 
                   <input
                     type="text"
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) =>
+                      setName(e.target.value)
+                    }
                     placeholder="例：○○老人ホーム"
                     className="w-full border border-gray-200 rounded-2xl px-4 py-3.5 bg-gray-50 text-gray-900 placeholder:text-gray-400 outline-none transition focus:bg-white focus:border-black focus:ring-2 focus:ring-gray-100"
                   />
@@ -313,23 +282,53 @@ export default function FacilityPage() {
                 <div>
                   <label className="block text-sm font-bold text-gray-800 mb-2">
                     施設種類
-                    <span className="text-red-500 ml-1">*</span>
+                    <span className="text-red-500 ml-1">
+                      *
+                    </span>
                   </label>
 
                   <select
                     value={facilityType}
-                    onChange={(e) => setFacilityType(e.target.value)}
+                    onChange={(e) =>
+                      setFacilityType(e.target.value)
+                    }
                     className="w-full border border-gray-200 rounded-2xl px-4 py-3.5 bg-gray-50 text-gray-900 outline-none transition focus:bg-white focus:border-black focus:ring-2 focus:ring-gray-100"
                   >
-                    <option value="">選択してください</option>
-                    <option value="高齢者施設">高齢者施設</option>
-                    <option value="介護施設">介護施設</option>
-                    <option value="病院">病院</option>
-                    <option value="障害者施設">障害者施設</option>
-                    <option value="学校">学校</option>
-                    <option value="保育園・幼稚園">保育園・幼稚園</option>
-                    <option value="イベント会場">イベント会場</option>
-                    <option value="その他">その他</option>
+                    <option value="">
+                      選択してください
+                    </option>
+
+                    <option value="高齢者施設">
+                      高齢者施設
+                    </option>
+
+                    <option value="介護施設">
+                      介護施設
+                    </option>
+
+                    <option value="病院">
+                      病院
+                    </option>
+
+                    <option value="障害者施設">
+                      障害者施設
+                    </option>
+
+                    <option value="学校">
+                      学校
+                    </option>
+
+                    <option value="保育園・幼稚園">
+                      保育園・幼稚園
+                    </option>
+
+                    <option value="イベント会場">
+                      イベント会場
+                    </option>
+
+                    <option value="その他">
+                      その他
+                    </option>
                   </select>
                 </div>
               </div>
@@ -358,13 +357,17 @@ export default function FacilityPage() {
               <div>
                 <label className="block text-sm font-bold text-gray-800 mb-2">
                   住所
-                  <span className="text-red-500 ml-1">*</span>
+                  <span className="text-red-500 ml-1">
+                    *
+                  </span>
                 </label>
 
                 <input
                   type="text"
                   value={address}
-                  onChange={(e) => setAddress(e.target.value)}
+                  onChange={(e) =>
+                    setAddress(e.target.value)
+                  }
                   placeholder="例：愛知県名古屋市○○区○○"
                   className="w-full border border-gray-200 rounded-2xl px-4 py-3.5 bg-gray-50 text-gray-900 placeholder:text-gray-400 outline-none transition focus:bg-white focus:border-black focus:ring-2 focus:ring-gray-100"
                 />
@@ -393,7 +396,9 @@ export default function FacilityPage() {
 
               <textarea
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) =>
+                  setDescription(e.target.value)
+                }
                 placeholder="施設の特徴や、演奏を依頼したい理由など"
                 rows={5}
                 className="w-full resize-none border border-gray-200 rounded-2xl px-4 py-3.5 bg-gray-50 text-gray-900 placeholder:text-gray-400 outline-none transition focus:bg-white focus:border-black focus:ring-2 focus:ring-gray-100 leading-6"
@@ -409,7 +414,9 @@ export default function FacilityPage() {
           <div className="bg-gray-50 border-t border-gray-100 p-5">
             <div className="bg-white border border-gray-100 rounded-2xl p-4 mb-4">
               <div className="flex items-start gap-3">
-                <span className="text-lg">💡</span>
+                <span className="text-lg">
+                  💡
+                </span>
 
                 <div>
                   <p className="text-sm font-bold text-gray-700 mb-1">

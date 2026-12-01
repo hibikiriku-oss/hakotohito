@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import { LESSON_FEATURE_ENABLED } from "@/lib/feature-flags";
 import LessonFeatureNotice from "@/components/LessonFeatureNotice";
 import liff from "@line/liff";
-import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 const prefectures = [
   "北海道",
@@ -18,6 +17,19 @@ const prefectures = [
   "徳島県", "香川県", "愛媛県", "高知県",
   "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県",
   "沖縄県",
+];
+
+const instrumentOptions = [
+  "ピアノ", "ギター", "ウクレレ", "バイオリン", "ビオラ", "チェロ",
+  "コントラバス", "フルート", "クラリネット", "サックス",
+  "トランペット", "トロンボーン", "リコーダー", "ハーモニカ",
+  "オカリナ", "箏", "尺八", "和太鼓", "打楽器", "声楽・歌",
+];
+
+const genreOptions = [
+  "クラシック", "ポップス", "ジャズ", "演歌・歌謡曲", "童謡・唱歌",
+  "アニメ・ゲーム音楽", "映画音楽", "民謡", "邦楽", "ロック",
+  "フォーク", "ゴスペル",
 ];
 
 const targetLevelOptions = ["初心者", "アマ", "プロ"];
@@ -198,26 +210,8 @@ const loadOffer = useCallback(
       setPrefecture(areaParts.prefecture);
       setMunicipality(areaParts.municipality);
 
-      const storedInstruments = offer.instruments || [];
-      const storedGenres = offer.genres || [];
-
-      // 現行選択肢にない旧データは「その他」に移して保持する
-      setInstruments(
-        storedInstruments.filter((item) => instrumentOptions.includes(item))
-      );
-      setCustomInstruments(
-        storedInstruments
-          .filter((item) => !instrumentOptions.includes(item))
-          .join("、")
-      );
-      setGenres(
-        storedGenres.filter((item) => genreOptions.includes(item))
-      );
-      setCustomGenres(
-        storedGenres
-          .filter((item) => !genreOptions.includes(item))
-          .join("、")
-      );
+      setInstruments(offer.instruments || []);
+      setGenres(offer.genres || []);
       setTargetLevels(
         (offer.target_levels || []).filter((level) =>
           targetLevelOptions.includes(level)
@@ -559,9 +553,6 @@ const response = await fetch(`/api/lesson-offers/${offerId}`, {
               placeholder="例：ボサノバ、タンゴ"
             />
           </label>
-          <p style={{ marginTop: 12, color: "#666", fontSize: 13 }}>
-            ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
-          </p>
         </section>
 
         <section style={sectionStyle}>

@@ -1,10 +1,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import {
-  verifyLineBearerToken,
-  verifyLineIdToken,
-} from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 import { normalizeRequiredStringArray } from "@/lib/profile-input";
 
 const supabase = createClient(
@@ -24,11 +21,10 @@ function privateJson(body: unknown, init?: ResponseInit) {
 export async function GET(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization");
-    const bearerToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!bearerToken) {
+    if (!token) {
       return privateJson(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -37,7 +33,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const verified = await verifyLineBearerToken(bearerToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified?.userId) {
       return privateJson(
@@ -113,11 +109,10 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!idToken) {
+    if (!token) {
       return privateJson(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -126,9 +121,9 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
-    if (!verified) {
+    if (!verified?.userId) {
       return privateJson(
         {
           error: "LINEの本人確認に失敗しました。再ログインしてください。",

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -16,9 +16,9 @@ async function getAuthenticatedUser(
 ): Promise<AuthResult> {
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+  const token = match?.[1]?.trim();
 
-  if (!idToken) {
+  if (!token) {
     return {
       response: NextResponse.json(
         {
@@ -30,7 +30,7 @@ async function getAuthenticatedUser(
     };
   }
 
-  const verified = await verifyLineIdToken(idToken);
+  const verified = await verifyLineBearerToken(token);
 
   if (!verified) {
     return {

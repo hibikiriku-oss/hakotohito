@@ -54,16 +54,16 @@ export default function FacilityHomePage() {
           return;
         }
 
-        const accessToken = liff.getAccessToken();
+        const idToken = liff.getIDToken();
 
-        if (!accessToken) {
+        if (!idToken) {
           throw new Error(
-            "LINEのアクセストークンを取得できません。再ログインしてください。"
+            "LINEの本人確認情報を取得できません。再ログインしてください。"
           );
         }
 
         const headers = {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${idToken}`,
         };
 
         // まず有効なユーザーアカウントを確認
@@ -254,9 +254,14 @@ export default function FacilityHomePage() {
 
               <button
                 type="button"
-                onClick={() =>
-                  router.push("/coins/history?from=facility")
-                }
+                onClick={() => router.push("/coins/purchase")}
+                className="rounded-lg border px-3 py-2 text-sm font-bold"
+              >
+                コイン購入
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/coins/history")}
                 className="rounded-full border border-amber-200 bg-white px-3 py-2 text-sm font-bold text-amber-600 shadow-sm active:bg-amber-50"
                 aria-label="コイン履歴を開く"
               >

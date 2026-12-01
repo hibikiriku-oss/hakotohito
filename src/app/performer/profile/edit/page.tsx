@@ -5,7 +5,6 @@ import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import liff from "@line/liff";
-import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 type StatusLevel = "beginner" | "amateur" | "pro" | "";
 
@@ -30,6 +29,32 @@ const prefectures = [
   "徳島県", "香川県", "愛媛県", "高知県",
   "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県",
   "鹿児島県", "沖縄県",
+];
+
+const instrumentOptions = [
+  "ピアノ",
+  "ギター",
+  "ベース",
+  "ドラム",
+  "ヴォーカル",
+  "サックス",
+  "トランペット",
+  "パーカッション",
+  "DJ",
+  "和楽器",
+];
+
+const genreOptions = [
+  "クラシック",
+  "ロック・ポップス",
+  "ジャズ・フュージョン",
+  "ラテン・ボサノバ",
+  "ヒップホップ・ラップ",
+  "R&B",
+  "アカペラ",
+  "DJ・エレクトロ",
+  "ワールドミュージック",
+  "演歌・歌謡曲",
 ];
 
 const statusLevelOptions: {
@@ -639,9 +664,6 @@ export default function PerformerProfileEditPage() {
             />
             <p className="text-xs text-gray-400 mt-2">
               複数ある場合は「,」または「、」で区切ってください。
-            </p>
-            <p className="text-xs text-gray-500 mt-3">
-              ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
             </p>
           </section>
 

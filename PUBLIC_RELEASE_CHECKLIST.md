@@ -1744,3 +1744,77 @@ Hakotohito独自のmigration history tableは存在しないため、Supabase SQ
 - [ ] Supabase本番適用、対応ソースdeploy、LINE実機テスト。
 
 **判定：BLOCKED。** 返金・課金ライフサイクルと退会／バンド引継ぎの実装が未完了のため、そのまま本番反映してはならない。承認済みの業務仕様は上記のとおり固定済み。証跡：`docs/20261124_PRODUCTION_DB_EVIDENCE_AND_PACKAGE_STATUS.md`。build／lint／test／typecheck／ローカルチェック、DB変更、Push、Deployは未実施。Stripeコイン購入機能は無効のまま維持する。
+
+
+## 2026-11-27 本番不具合監査・修正候補（music-matching.zip）
+
+- [x] ユーザー提供の現行 `music-matching.zip` を確認。ZIP内Git HEADは `main / 4da7f84`。ZIP内に既存未コミット変更24ファイルを確認し、今回の候補パッケージでも保持。
+- [x] イベント全体キャンセルAPIが呼ぶ `cancel_event_request_with_notification_outbox(uuid,uuid,uuid)` が本番DBに存在せず、内部 `cancel_event_request_with_refund_internal(uuid,uuid,boolean)` のみ存在することをユーザー提供DB結果で確認。
+- [x] 対象festival案件は `status='open'`。申込期限切れ自体は内部RPCの `status='closed'` 拒否条件ではないことを確認。
+- [x] `20261127_001_restore_event_cancellation_notification_outbox_rpc.sql` を候補追加。内部キャンセル・返金とOutbox通知登録を同一transactionで実施し、施設所有者・active account・global gate・service_role ACLを検証する。
+- [x] 施設案件削除APIがLINE ID token検証後に施設ユーザーとしてのみ実行されることを確認。演奏者に施設案件削除権限を付与する経路は追加しない。
+- [x] 旧削除RPCのFK allowlistが3テーブルのみで、後続migrationで追加された4テーブル（`application_band_trade_history`、`application_participant_claims`、`coin_transactions`、`match_fee_snapshots`）を未監査扱いしていたことを確認。
+- [x] `20261127_002_fix_performance_request_delete_dependencies.sql` を候補追加。7件の既知FKを厳密に照合し、応募・マッチング・応募試行・バンド取引・参加者確定・コイン取引・手数料snapshotのいずれかに対象案件の行があれば物理削除を拒否する。FKのON DELETE動作は変更しない。
+- [x] `match_fee_snapshots` は後続作成テーブルでglobal mutation gate triggerが元migrationにないため、同じglobal gate triggerを補完する候補を追加。
+- [x] 演奏案件削除も施設の共通案件削除API/RPCを通ることを確認。優先度2の修正で共通経路を修正。
+- [x] レッスン募集登録の楽器・ジャンル選択肢を演奏者プロフィール新規登録と統一。編集画面も同じ選択肢に合わせ、既存の選択肢外データは「その他」欄に保持。
+- [x] 施設演奏案件オファー編集画面の「希望する演奏」「募集対象ランク」を新規登録と同じカード型・説明付き表示に統一。既存のカスタム楽器・ジャンルは保持。
+- [x] APIの案件削除エラー表示と一覧の確認文を、全7種類の関連履歴を保護する内容に更新。
+- [ ] Supabase read-only preflightで内部RPC・Outbox列・global gate・7件のFK定義／validated状態を再確認。
+- [ ] `20261127_001` / `20261127_002` を本番Supabaseへ適用（明示承認とpreflight確認後）。
+- [ ] RPC signature・ACL・trigger・Outbox schemaのpostflight確認。
+- [ ] Vercelへソース反映後、期限切れopen festivalの全体キャンセル、履歴なしopen案件の削除、履歴あり案件の削除拒否、演奏者からの削除拒否をLINE実機で確認。
+- [ ] 登録・編集画面の選択肢、既存値復元、保存後の再表示を実機確認。
+
+詳細：`docs/20261127_PRODUCTION_DEFECT_AUDIT_AND_REMEDIATION.md`。
+
+**判定：修正候補をソース／SQLパッケージへ織り込み中。** Supabase SQL実行・DB変更・GitHub Push・Vercel Deploy・build／lint／test／typecheck／ローカルチェックは未実施。Vercel本番の実デプロイcommitも未照合。read-only preflight完了前に本番SQLを適用しない。
+
+- [x] 本番read-only確認用SQL `docs/20261127_PRODUCTION_DEFECT_PREFLIGHT_READONLY.sql` と適用後確認用SQL `docs/20261127_PRODUCTION_DEFECT_POSTFLIGHT_READONLY.sql` を追加。
+
+
+## 2026-11-27 統合Stripeコイン修正パッケージ（統合候補）
+
+- V48既存プロジェクトのソース・設定・既存migrationを保持したまま、Stripe購入／返金／チャージバック修正と音楽選択肢共通化のソースを統合。
+- V48には `20261127_001` と `20261127_002` が既に存在するため、Stripe側migrationは `20261127_003`〜`20261127_010` にリナンバー。元のSQL本文は維持。適用前にmigration履歴と依存関係を必ず照合すること。
+- Stripe Test用環境変数例は `.env.stripe-test.example` に分離。既存 `.env.example` は上書きしていない。
+- `20261127_008`〜`010` のStripe migrationは元パッケージの順序（元001〜008）に対応。
+- この統合物はソース統合候補であり、PostgreSQL／Stripe／Vercel統合テスト済みを意味しない。本番適用・購入機能ONの前に専用SupabaseとStripe Testで検証する。
+- 詳細：`docs/20261127_STRIPE_COIN_REMEDIATION_PACKAGE_FINAL.md`、`docs/20261127_MUSIC_OPTION_CONSOLIDATION.md`。
+
+
+## 2026-11-27 Stripe返金Webhook順序・内部返金待ち額の追加修正候補
+
+- [x] `refund_coin_transaction` の残高上限超過時、未加算の返金額を `refundAmount`（返金済み額）として返していた不整合を確認。`refundAmount=0`、`refundPendingAmount=全額` として区別するmigration `20261127_011` を追加。
+- [x] 内部返金額がinteger上限そのものを超える異常データの場合、integer liabilityへcastして例外になる挙動を明示的なfail-closedに変更。誤って返金済みと記録しない。
+- [x] `payment_orders`の返金ステータス更新がWebhook event timestampの順序を確認せず、遅れて届いた古いイベントで新しい累計返金額を上書きし得る問題を確認。
+- [x] `stripe_refund_last_event_id`を追加し、注文行ロック下でevent.createdを比較する`apply_stripe_coin_order_refund_event`を追加。同一秒の異なるイベントは順序不明として自動更新せず、Webhook側でエラー・金融hold照合経路へ送る。
+- [x] Webhookの返金ステータス反映を上記RPC経由へ変更。
+- [ ] 専用Supabaseでmigration `20261127_003`〜`20261127_012` の適用順・関数置換preflightを実施。
+- [ ] Stripe Testで複数Refund・Webhook逆順／同一秒・再送・全額返金・部分返金・refund.failedを実地確認。
+- [ ] 残高上限の内部返金で「返金済み0／返金待ち全額」となり、キャンセルAPI・通知・管理者精算画面の表示が一致することを実DBで確認。
+- [ ] Productionのmigration適用履歴・関数定義と照合。コイン購入機能はOFF維持。
+
+**判定：追加のソース／SQL修正候補を統合。未適用・未実行。** build／lint／test／typecheck／ローカルチェック、Supabase変更、Stripe設定変更、Push、Deployは未実施。
+
+
+## 2026-11-28 Stripeコインチャージ承認済み修正パッケージ
+
+- [x] Checkout Session＋Webhook方式をコインチャージの正式な実装方針として整理。Payment Link固定URL方式ではなく、注文単位のサーバー作成Sessionを使用。
+- [x] 返金・一部返金・チャージバック・残高不足・金融holdの処理方針についてユーザー承認を取得。
+- [x] Checkout／Webhook／注文紐付け／冪等性／返金・紛争／残高上限／管理者照合を静的監査。
+- [x] paid_reviewのRefund／Dispute照合をPaymentIntent全体に拡張。PaymentIntentとChargeの金額・通貨・livemodeを追加照合。
+- [x] Stripe Live modeをlocal/development runtimeで拒否するガードを追加。
+- [x] 購入OFF時のpending Checkout Session掃引をUUID keyset pagination・50,000件上限・未完了時fail-closedへ変更。
+- [x] failed／canceled Refundは返金成立ではないのにpaid_review注文が永久保留となる経路を修正。migration `20261127_012_paid_review_failed_refund_recovery.sql`、API、管理画面を追加。
+- [x] `docs/20261128_STRIPE_COIN_PURCHASE_FINAL_AUDIT_AND_ROLLOUT.md` に監査結果、修正範囲、候補migration、Test手順、停止条件を記録。
+- [x] Webhook fallbackで発生する`refund_reconciliation:` incidentも、保存済みRefund ID・Session identityを検証したうえでfailed/canceled状態の照合対象に含める。購入世代差のみは、購入OFF後に残った既存注文の可能性があるため、Stripe API上のRefund／PaymentIntent／元注文を再照合して判断。
+- [x] paid_review再処理では、対象注文の未付与JPYだけを実コイン付与と同一transactionで精算し、別注文の債務・未照合incident・非Stripe手動holdを維持。
+- [ ] migration `20261127_003`〜`20261127_012`と前提migrationの実DB適用履歴・関数定義・ACL・triggerをread-onlyで照合。
+- [ ] 専用Test Supabase＋Stripe Sandboxで通常購入・Webhook再送・逆順・Refund・Dispute・paid_review・債務・hold・購入OFF競合を検証。
+- [ ] 特商法の正式事業者情報、資金決済法上の前払式支払手段該当性、必要な法定表示を確認。
+- [ ] Stripe DashboardのTest webhookイベント購読、Vercel Test env、Supabase Test project refの相互確認。
+- [ ] Production DB preflightとソースprovenance確認。
+- [ ] GitHub Push、Vercel Deploy、Production SQL適用、Stripe本番設定、コイン購入ON（すべて別途明示承認）。
+
+**判定：修正パッケージ候補完成。** Supabase SQL・Stripe設定・実決済・Webhook実配信・GitHub Push・Vercel Deployは未実施。build／lint／test／typecheck／ローカルチェックも未実施。Stripeコイン購入機能はOFF維持。詳細は`docs/20261128_STRIPE_COIN_PURCHASE_FINAL_AUDIT_AND_ROLLOUT.md`。

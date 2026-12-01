@@ -92,17 +92,7 @@ export default function CoinHistoryPage() {
     <main className="min-h-screen bg-gray-50">
       <div className="mx-auto min-h-screen max-w-md px-4 py-6">
         <button
-          onClick={() => {
-            const from = new URLSearchParams(
-              window.location.search
-            ).get("from");
-
-            router.push(
-              from === "facility"
-                ? "/facility/home"
-                : "/performer/home"
-            );
-          }}
+          onClick={() => router.back()}
           className="mb-5 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700"
         >
           ← 戻る
@@ -121,18 +111,6 @@ export default function CoinHistoryPage() {
           <p className="mt-2 text-sm text-gray-600">
             1コイン = 10円相当
           </p>
-
-          <button
-            type="button"
-            onClick={() =>
-              router.push(
-                `/coins/purchase${window.location.search}`
-              )
-            }
-            className="mt-4 w-full rounded-xl bg-black px-4 py-3 text-sm font-bold text-white"
-          >
-            コインを購入する
-          </button>
         </header>
 
         <section className="mt-6">

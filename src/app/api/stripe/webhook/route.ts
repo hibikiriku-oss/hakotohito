@@ -1,12 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { assertStripeEventMode, getExpectedStripeMode } from "@/lib/stripe";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type StripeObject = Record<string, unknown>;
-type StripeEvent = { id: string; type: string; created: number; data?: { object?: StripeObject } };
+type StripeEvent = { id: string; type: string; created: number; livemode?: boolean; api_version?: string | null; data?: { object?: StripeObject } };
 const noStore = { "Cache-Control": "no-store, no-cache, must-revalidate" };
 
 function verifySignature(rawBody: string, header: string, secret: string): boolean {
@@ -70,6 +71,7 @@ function positiveInteger(value: unknown): number | null {
 async function stripeGet<T extends StripeObject>(path: string): Promise<T> {
   const secret = process.env.STRIPE_SECRET_KEY;
   if (!secret) throw new Error("STRIPE_SECRET_KEY is not configured");
+  getExpectedStripeMode();
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method: "GET",
     headers: { Authorization: `Bearer ${secret}` },
@@ -140,7 +142,111 @@ async function recordPaymentIncident(
     if (data?.notFound) return false;
     throw new Error(data?.errorMessage || "決済事故を記録できませんでした。");
   }
-  return data.recorded === true;
+  // A stale/already-recorded incident is still a successfully linked event.
+  // Downstream order-state RPCs have their own event-order guards and must
+  // still run on retries, otherwise a prior partial failure can never heal.
+  return data.recorded === true || data.staleEvent === true || data.alreadyProcessed === true;
+}
+
+
+type StripeRefund = StripeObject & { id?: string };
+type StripeRefundList = StripeObject & { data?: StripeRefund[]; has_more?: boolean };
+
+async function listAllChargeRefunds(chargeId: string): Promise<StripeRefund[]> {
+  const refunds: StripeRefund[] = [];
+  let startingAfter: string | null = null;
+  for (let page = 0; page < 100; page += 1) {
+    const params = new URLSearchParams({ charge: chargeId, limit: "100" });
+    if (startingAfter) params.set("starting_after", startingAfter);
+    const result = await stripeGet<StripeRefundList>(`refunds?${params.toString()}`);
+    const batch = Array.isArray(result.data) ? result.data.filter((item) => typeof item?.id === "string") : [];
+    refunds.push(...batch);
+    if (result.has_more !== true) return refunds;
+    const lastId = batch.length > 0 ? batch[batch.length - 1].id : null;
+    if (!lastId || lastId === startingAfter) {
+      throw new Error("Stripe Refund pagination did not advance safely");
+    }
+    startingAfter = lastId;
+  }
+  throw new Error("Stripe Refund pagination exceeded the safety limit");
+}
+
+async function updateRefundedCoinOrderStatus(
+  db: SupabaseClient,
+  orderId: string | null,
+  paymentIntentId: string | null,
+  charge: StripeObject,
+  event: StripeEvent,
+): Promise<void> {
+  if (!orderId || !paymentIntentId) return;
+  const refundedAmount = positiveInteger(charge.amount_refunded);
+  const chargeAmount = positiveInteger(charge.amount);
+  if (!refundedAmount || !chargeAmount || refundedAmount > chargeAmount) return;
+  const { data, error } = await db.rpc("apply_stripe_coin_order_refund_event", {
+    p_order_id: orderId,
+    p_payment_intent_id: paymentIntentId,
+    p_refunded_amount_jpy: refundedAmount,
+    p_charge_amount_jpy: chargeAmount,
+    p_event_created: event.created,
+    p_event_id: event.id,
+  });
+  if (error || !data?.success) {
+    throw new Error(data?.errorMessage || "Could not reconcile coin order refund status");
+  }
+  if (data.ambiguousOrdering) {
+    throw new Error("Same-second Stripe refund events require manual reconciliation");
+  }
+}
+
+async function activateWebhookReconciliationHold(
+  db: SupabaseClient,
+  event: StripeEvent,
+  object: StripeObject,
+  errorMessage: string,
+): Promise<string | null> {
+  let paymentIntentId: string | null = stripeId(object.payment_intent);
+  try { paymentIntentId = paymentIntentId ?? await resolvePaymentIntentId(object); } catch { /* use the direct PaymentIntent ID when Stripe lookup is temporarily unavailable */ }
+  let orderId = metadataString(object, "payment_order_id");
+  if (!orderId && paymentIntentId) {
+    try {
+      orderId = await resolvePaymentOrderId(object, paymentIntentId);
+    } catch {
+      // A temporary Stripe lookup failure must not prevent a DB identity fallback.
+    }
+    if (!orderId) {
+      const { data: matchedOrder } = await db.from("payment_orders")
+        .select("id").eq("stripe_payment_intent_id", paymentIntentId)
+        .eq("payment_type", "coin_purchase").maybeSingle();
+      orderId = matchedOrder?.id ?? null;
+    }
+  }
+  if (!orderId) return null;
+  const isRefund = event.type === "charge.refunded" || event.type.startsWith("refund.");
+  const isDispute = event.type.startsWith("charge.dispute.");
+  const isPaidCheckout = (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded")
+    && object.payment_status === "paid";
+  if (!isRefund && !isDispute && !isPaidCheckout) return null;
+  const incidentPrefix = isRefund ? "refund_reconciliation" : isDispute ? "dispute_reconciliation" : "checkout_reconciliation";
+  const { data, error } = await db.rpc("activate_stripe_webhook_reconciliation_hold", {
+    p_order_id: orderId,
+    p_payment_intent_id: paymentIntentId,
+    p_event_id: event.id,
+    p_event_created: event.created,
+    p_event_type: event.type,
+    p_incident_prefix: incidentPrefix,
+    p_actual_session_id: isPaidCheckout && typeof object.id === "string" ? object.id : null,
+    p_details: {
+      payment_status: isPaidCheckout ? object.payment_status : null,
+      coin_purchase_generation: metadataString(object, "coin_purchase_generation"),
+      stripe_object_id: typeof object.id === "string" ? object.id : null,
+      object_status: typeof object.status === "string" ? object.status : null,
+      actual_amount: positiveInteger(object.amount_refunded) ?? positiveInteger(object.amount) ?? positiveInteger(object.amount_disputed),
+      actual_currency: typeof object.currency === "string" ? object.currency.toLowerCase() : null,
+      processing_error: errorMessage.slice(0, 500),
+    },
+  });
+  if (error || !data?.success) throw new Error(data?.errorMessage || "Could not activate Stripe financial hold");
+  return orderId;
 }
 
 async function processRefundOrDispute(db: SupabaseClient, event: StripeEvent, processingToken: string, object: StripeObject): Promise<boolean> {
@@ -148,14 +254,17 @@ async function processRefundOrDispute(db: SupabaseClient, event: StripeEvent, pr
   const orderId = await resolvePaymentOrderId(object, paymentIntentId);
   if (event.type === "charge.refunded") {
     const chargeId = typeof object.id === "string" ? object.id : "unknown_charge";
-    const refunds = asObject(object.refunds);
-    const refundData = Array.isArray(refunds?.data) ? refunds.data.map(asObject).filter((item): item is StripeObject => Boolean(item)) : [];
+    const refundData = await listAllChargeRefunds(chargeId);
     let recorded = await recordPaymentIncident(db, event, processingToken, object, `charge_refunded:${chargeId}`, paymentIntentId, orderId);
-    if (refundData.length === 0) return recorded;
+    if (refundData.length === 0) {
+      if (recorded) await updateRefundedCoinOrderStatus(db, orderId, paymentIntentId, object, event);
+      return recorded;
+    }
     for (const refund of refundData) {
       const refundId = typeof refund.id === "string" ? refund.id : `unknown_${chargeId}`;
       recorded = await recordPaymentIncident(db, event, processingToken, { ...refund, currency: refund.currency ?? object.currency }, `refund:${refundId}`, paymentIntentId, orderId) || recorded;
     }
+    if (recorded) await updateRefundedCoinOrderStatus(db, orderId, paymentIntentId, object, event);
     return recorded;
   }
 
@@ -165,7 +274,20 @@ async function processRefundOrDispute(db: SupabaseClient, event: StripeEvent, pr
   }
 
   const disputeId = typeof object.id === "string" ? object.id : event.id;
-  return recordPaymentIncident(db, event, processingToken, object, `dispute:${disputeId}`, paymentIntentId, orderId);
+  const recorded = await recordPaymentIncident(db, event, processingToken, object, `dispute:${disputeId}`, paymentIntentId, orderId);
+  if (recorded && orderId && paymentIntentId) {
+    const amount = Number(object.amount);
+    const status = typeof object.status === "string" ? object.status : "";
+    const fundsState = event.type === "charge.dispute.funds_withdrawn" ? "funds_withdrawn"
+      : event.type === "charge.dispute.funds_reinstated" ? "funds_reinstated" : null;
+    const { data, error } = await db.rpc("update_stripe_coin_order_dispute_state", {
+      p_order_id: orderId, p_payment_intent_id: paymentIntentId, p_dispute_id: disputeId,
+      p_dispute_status: status, p_disputed_amount: Number.isSafeInteger(amount) && amount >= 0 ? amount : 0,
+      p_event_created: event.created, p_event_id: event.id, p_funds_state: fundsState,
+    });
+    if (error || !data?.success) throw new Error(data?.errorMessage || "Dispute状態の注文反映に失敗しました");
+  }
+  return recorded;
 }
 
 export async function POST(request: NextRequest) {
@@ -181,6 +303,8 @@ export async function POST(request: NextRequest) {
     if (!event?.id || typeof event.id !== "string" || typeof event.type !== "string" || !Number.isSafeInteger(event.created) || event.created < 0) {
       return NextResponse.json({ error: "Invalid event" }, { status: 400, headers: noStore });
     }
+
+    assertStripeEventMode(event.livemode);
 
     const db = dbAdmin();
     const { data: claim, error: claimError } = await db.rpc("claim_stripe_webhook_event", {
@@ -204,6 +328,13 @@ export async function POST(request: NextRequest) {
     if (!processingToken) {
       return NextResponse.json({ error: "Webhook processing token is missing" }, { status: 500, headers: noStore });
     }
+    const eventObject = event.data?.object ?? {};
+    await saveWebhookState(db, event.id, processingToken, {
+      livemode: event.livemode,
+      api_version: event.api_version ?? null,
+      payment_type: metadataString(eventObject, "payment_type"),
+      payment_order_id: metadataString(eventObject, "payment_order_id"),
+    });
 
     try {
       const object = event.data?.object ?? {};
@@ -221,7 +352,7 @@ export async function POST(request: NextRequest) {
         const paymentType = metadataString(object, "payment_type");
         if (paymentType !== "coin_purchase") {
           await saveWebhookState(db, event.id, processingToken, {
-            processing_status: "ignored", processed_at: new Date().toISOString(), error_message: null,
+            processing_status: "ignored", processed_at: new Date().toISOString(), error_message: null, ignored_reason_code: "non_coin_checkout", payment_type: paymentType, payment_order_id: metadataString(object, "payment_order_id"),
           });
           return NextResponse.json({ received: true, ignored: true }, { headers: noStore });
         }
@@ -230,6 +361,17 @@ export async function POST(request: NextRequest) {
         if (!paymentOrderId) throw new Error("Coin purchase order ID is missing");
         if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
           const sessionId = typeof object.id === "string" ? object.id : "";
+          const sessionGeneration = metadataString(object, "coin_purchase_generation");
+          if (sessionGeneration === null) throw new Error("Checkout Session purchase generation is missing");
+          const parsedGeneration = Number(sessionGeneration);
+          const { data: generationOrder, error: generationOrderError } = await db.from("payment_orders")
+            .select("coin_purchase_generation,payer_user_id,coin_amount").eq("id", paymentOrderId).eq("payment_type", "coin_purchase").maybeSingle();
+          if (generationOrderError || !generationOrder || !Number.isSafeInteger(parsedGeneration)
+            || generationOrder.coin_purchase_generation !== parsedGeneration
+            || metadataString(object, "payer_user_id") !== generationOrder.payer_user_id
+            || metadataString(object, "coin_amount") !== String(generationOrder.coin_amount)) {
+            throw new Error("Checkout Session purchase generation does not match the order");
+          }
           const paymentIntent = stripeId(object.payment_intent);
           const paymentStatus = object.payment_status;
           if (!sessionId) throw new Error("Checkout Session ID is missing");
@@ -257,21 +399,49 @@ export async function POST(request: NextRequest) {
           });
           if (error || !data?.success) throw new Error(data?.errorMessage || error?.message || "Coin purchase fulfillment failed");
         } else {
+          const sessionId = typeof object.id === "string" ? object.id : "";
+          if (!sessionId) throw new Error("Unpaid Checkout Session ID is missing");
+          const { data: orderIdentity, error: identityError } = await db.from("payment_orders")
+            .select("id,stripe_checkout_session_id")
+            .eq("id", paymentOrderId).eq("payment_type", "coin_purchase").maybeSingle();
+          if (identityError) throw new Error("Could not verify unpaid Checkout Session identity");
+          if (!orderIdentity || (orderIdentity.stripe_checkout_session_id && orderIdentity.stripe_checkout_session_id !== sessionId)) {
+            throw new Error("Unpaid Checkout Session does not match the stored order Session");
+          }
+          if (!orderIdentity.stripe_checkout_session_id) {
+            const { data: attached, error: attachError } = await db.from("payment_orders")
+              .update({ stripe_checkout_session_id: sessionId, updated_at: new Date().toISOString() })
+              .eq("id", paymentOrderId).eq("payment_type", "coin_purchase").eq("status", "pending")
+              .is("stripe_checkout_session_id", null).select("id").maybeSingle();
+            if (attachError) throw new Error("Could not attach unpaid Checkout Session identity");
+            if (!attached) throw new Error("Unpaid Checkout Session identity changed concurrently");
+          }
           const nextStatus = event.type === "checkout.session.expired" ? "cancelled" : "failed";
-          const { error } = await db.from("payment_orders").update({ status: nextStatus, updated_at: new Date().toISOString() })
-            .eq("id", paymentOrderId).eq("payment_type", "coin_purchase").eq("status", "pending");
+          const { data: updated, error } = await db.from("payment_orders").update({ status: nextStatus, updated_at: new Date().toISOString() })
+            .eq("id", paymentOrderId).eq("payment_type", "coin_purchase").eq("status", "pending")
+            .eq("stripe_checkout_session_id", sessionId).select("id").maybeSingle();
           if (error) throw new Error("Failed to update unpaid coin order");
+          if (!updated) throw new Error("Unpaid Checkout Session order state changed concurrently");
         }
       } else if (incidentTypes.includes(event.type)) {
         const recorded = await processRefundOrDispute(db, event, processingToken, object);
+        if (!recorded) {
+          await saveWebhookState(db, event.id, processingToken, {
+            processing_status: "failed",
+            error_message: "Refund/dispute event could not be linked to a coin purchase order; manual reconciliation required.",
+            ignored_reason_code: "coin_order_not_found_or_unlinked",
+          });
+          return NextResponse.json({ error: "Refund/dispute event requires manual reconciliation" }, { status: 500, headers: noStore });
+        }
         await saveWebhookState(db, event.id, processingToken, {
-          processing_status: recorded ? "processed" : "ignored",
+          processing_status: "processed",
           processed_at: new Date().toISOString(), error_message: null,
+          ignored_reason_code: null,
         });
-        return NextResponse.json({ received: true, incidentRecorded: recorded, ignored: !recorded }, { headers: noStore });
+        return NextResponse.json({ received: true, incidentRecorded: true }, { headers: noStore });
       } else {
         await saveWebhookState(db, event.id, processingToken, {
-          processing_status: "ignored", processed_at: new Date().toISOString(), error_message: null,
+          processing_status: "ignored", processed_at: new Date().toISOString(), error_message: null, ignored_reason_code: "unsupported_event_type",
         });
         return NextResponse.json({ received: true, ignored: true }, { headers: noStore });
       }
@@ -282,6 +452,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true }, { headers: noStore });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown webhook processing error";
+      let fallbackOrderId: string | null = null;
+      if (event.type === "charge.refunded" || event.type.startsWith("refund.") || event.type.startsWith("charge.dispute.")
+        || ((event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded")
+          && event.data?.object?.payment_status === "paid")) {
+        try {
+          fallbackOrderId = await activateWebhookReconciliationHold(db, event, event.data?.object ?? {}, message);
+        } catch (holdError) {
+          console.error("Stripe financial hold fallback failed:", holdError instanceof Error ? holdError.message : "UnknownError");
+        }
+      }
       try {
         await saveWebhookState(db, event.id, processingToken, {
           processing_status: "failed", error_message: message.slice(0, 500),

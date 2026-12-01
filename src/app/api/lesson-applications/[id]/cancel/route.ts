@@ -36,7 +36,13 @@ export async function POST(
       return NextResponse.json({ error: "レッスンのキャンセルに失敗しました" }, { status: 409 });
     }
     if (!data?.success) return NextResponse.json({ error: data?.errorMessage ?? "キャンセルできませんでした" }, { status: 409 });
-    return NextResponse.json({ success: true, refundAmount: data.refundAmount ?? 0, alreadyCancelled: data.alreadyCancelled ?? false });
+    return NextResponse.json({
+      success: true,
+      refundAmount: data.refundAmount ?? 0,
+      refundPendingAmount: data.refundPendingAmount ?? 0,
+      refundPending: data.refundPending ?? false,
+      alreadyCancelled: data.alreadyCancelled ?? false,
+    });
   } catch (error) {
     console.error("レッスンキャンセルAPIエラー:", error);
     return NextResponse.json({ error: "レッスンのキャンセルに失敗しました" }, { status: 500 });

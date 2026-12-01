@@ -1,6 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 import { normalizeRequiredStringArray } from "@/lib/profile-input";
 
 function privateJson(body: unknown, init?: ResponseInit) {
@@ -16,20 +17,19 @@ const supabase = createClient(
 
 export async function GET(request: NextRequest) {
   try {
-    // LINE IDトークンを検証
+    // LINEアクセストークンまたはIDトークンを検証
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!idToken) {
+    if (!token) {
       return NextResponse.json(
         { error: "ログインが必要です。再ログインしてください。" },
         { status: 401, headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return NextResponse.json(
@@ -37,7 +37,6 @@ export async function GET(request: NextRequest) {
         { status: 401, headers: { "Cache-Control": "no-store" } }
       );
     }
-
 
     const { data: viewer, error: viewerError } = await supabase
       .from("users")
@@ -255,17 +254,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-const validStatusLevels = ["beginner", "amateur", "pro"];
+    const validStatusLevels = ["beginner", "amateur", "pro"];
 
-if (
-  typeof status_level !== "string" ||
-  !validStatusLevels.includes(status_level)
-) {
-  return privateJson(
-    { error: "演奏レベルを選択してください" },
-    { status: 400 }
-  );
-}
+    if (
+      typeof status_level !== "string" ||
+      !validStatusLevels.includes(status_level)
+    ) {
+      return privateJson(
+        { error: "演奏レベルを選択してください" },
+        { status: 400 }
+      );
+    }
+
     // アイコン設定の検証
     const normalizedAvatarType =
       avatarType === "emoji" ? "emoji" : "line";
@@ -291,13 +291,12 @@ if (
       );
     }
 
-    // LINE IDトークンを検証
+    // LINEアクセストークンまたはIDトークンを検証
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!idToken) {
+    if (!token) {
       return privateJson(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -306,7 +305,7 @@ if (
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return privateJson(

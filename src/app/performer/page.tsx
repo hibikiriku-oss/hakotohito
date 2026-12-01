@@ -4,11 +4,20 @@
 import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useEffect, useState } from "react";
 import liff from "@line/liff";
-import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 type StatusLevel = "beginner" | "amateur" | "pro";
 
+const instrumentOptions = [
+  "ピアノ", "ギター", "ベース", "ドラム", "ヴォーカル",
+  "サックス", "トランペット", "パーカッション", "DJ", "和楽器",
+];
 
+const genreOptions = [
+  "クラシック", "ロック・ポップス", "ジャズ・フュージョン",
+  "ラテン・ボサノバ", "ヒップホップ・ラップ", "R&B",
+  "アカペラ", "DJ・エレクトロ", "ワールドミュージック",
+  "演歌・歌謡曲",
+];
 
 const statusLevelOptions: {
   value: StatusLevel;
@@ -536,9 +545,6 @@ export default function PerformerPage() {
               />
               <p className="text-xs text-gray-400 mt-2">
                 複数ある場合は「,」または「、」で区切れます。
-              </p>
-              <p className="text-xs text-gray-500 mt-3">
-                ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
               </p>
             </section>
 

@@ -217,6 +217,8 @@ export async function POST(
       success?: boolean;
       errorMessage?: string | null;
       refundAmount?: number;
+      refundPendingAmount?: number;
+      refundPending?: boolean;
       balanceAfter?: number | null;
       matchId?: string;
     } | null;
@@ -243,15 +245,19 @@ export async function POST(
     return NextResponse.json({
       success: true,
       message:
-        (result.refundAmount ?? 0) > 0
-          ? `マッチングをキャンセルし、案件を再募集状態に戻しました。手数料を${result.refundAmount}コイン返金しました。`
-          : "マッチングをキャンセルし、案件を再募集状態に戻しました。返金対象の手数料はありません。",
+        (result.refundPendingAmount ?? 0) > 0
+          ? `マッチングをキャンセルし、案件を再募集状態に戻しました。${(result.refundAmount ?? 0) > 0 ? `手数料${result.refundAmount}コインを返金しました。` : ""}残高上限等により${result.refundPendingAmount}コインの返金は保留中です。`
+          : (result.refundAmount ?? 0) > 0
+            ? `マッチングをキャンセルし、案件を再募集状態に戻しました。手数料を${result.refundAmount}コイン返金しました。`
+            : "マッチングをキャンセルし、案件を再募集状態に戻しました。返金対象の手数料はありません。",
       match: {
         id: matchId,
         status: "cancelled",
         performance_status: "cancelled",
       },
       refundAmount: result.refundAmount ?? 0,
+      refundPendingAmount: result.refundPendingAmount ?? 0,
+      refundPending: result.refundPending ?? false,
       balanceAfter: result.balanceAfter ?? null,
       notificationSent,
     });

@@ -21,6 +21,7 @@ function normalizeTime(value: string | null | undefined) {
   return value ? value.slice(0, 5) : "";
 }
 
+// 日本時間で今日の日付を YYYY-MM-DD 形式で取得
 function getJapanToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
@@ -36,6 +37,7 @@ function getJapanToday(): string {
   return `${year}-${month}-${day}`;
 }
 
+// 実在する日付かどうかも検証
 function isValidDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
 
@@ -110,6 +112,11 @@ function matchesTimeRange(
   return start < filterEnd;
 }
 
+/**
+ * LINEログイン中の演奏者の活動エリアを取得します。
+ * areas に有効な値があれば areas を優先し、
+ * 空の場合のみ従来の area を使用します。
+ */
 async function isPerformerUser(lineUserId: string): Promise<boolean> {
   const { data: user, error } = await supabase
     .from("users")
@@ -160,10 +167,12 @@ async function getPerformerAreas(lineUserId: string): Promise<string[]> {
         .map((value) => value.trim())
     : [];
 
+  // areas に有効な値があれば、新形式の areas だけを使用
   if (savedAreas.length > 0) {
     return Array.from(new Set(savedAreas));
   }
 
+  // areas が空の場合のみ、旧形式の area を使用
   return typeof performer.area === "string" && performer.area.trim()
     ? [performer.area.trim()]
     : [];
@@ -276,6 +285,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    // IDトークンが送信された場合は本人確認し、活動エリアを自動適用します。
+    // 未ログインの案件検索は引き続き許可します。
     const authorization = request.headers.get("authorization");
     const idToken = authorization?.startsWith("Bearer ")
       ? authorization.slice("Bearer ".length)
@@ -302,10 +313,9 @@ export async function GET(request: NextRequest) {
       ? await isPerformerUser(lineUserId)
       : false;
 
-    const performerAreas =
-      canViewPerformerDetails && lineUserId
-        ? await getPerformerAreas(lineUserId)
-        : null;
+    const performerAreas = canViewPerformerDetails && lineUserId
+      ? await getPerformerAreas(lineUserId)
+      : null;
 
     const escapedKeyword = keyword.replace(/[,%()]/g, " ");
     const allMatchingRequests: Record<string, any>[] = [];
@@ -346,7 +356,6 @@ export async function GET(request: NextRequest) {
       if (requestType === "performance") {
         query = query.eq("request_type", "performance");
       } else {
-        // 旧festival案件も引き続き取得する
         query = query.in("request_type", [
           "live",
           "festival",
@@ -361,13 +370,33 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      if (area) query = query.eq("area", area);
-      if (instrument) query = query.contains("instruments", [instrument]);
-      if (genre) query = query.contains("genres", [genre]);
-      if (date) query = query.eq("performance_date", date);
-      if (dateFrom) query = query.gte("performance_date", dateFrom);
-      if (dateTo) query = query.lte("performance_date", dateTo);
-      if (rewardOnly) query = query.gt("reward", 0);
+      if (area) {
+        query = query.eq("area", area);
+      }
+
+      if (instrument) {
+        query = query.contains("instruments", [instrument]);
+      }
+
+      if (genre) {
+        query = query.contains("genres", [genre]);
+      }
+
+      if (date) {
+        query = query.eq("performance_date", date);
+      }
+
+      if (dateFrom) {
+        query = query.gte("performance_date", dateFrom);
+      }
+
+      if (dateTo) {
+        query = query.lte("performance_date", dateTo);
+      }
+
+      if (rewardOnly) {
+        query = query.gt("reward", 0);
+      }
 
       query = query
         .order("created_at", { ascending: false })
@@ -391,6 +420,7 @@ export async function GET(request: NextRequest) {
 
     let filteredRequests = allMatchingRequests;
 
+    // 活動エリアの自動絞り込み。エリア未設定の案件は除外しません。
     if (performerAreas !== null && performerAreas.length > 0) {
       filteredRequests = filteredRequests.filter((item) => {
         const requestArea =
@@ -455,33 +485,32 @@ export async function GET(request: NextRequest) {
 
     const total = filteredRequests.length;
     const from = (page - 1) * limit;
-    const selectedRequests = filteredRequests.slice(from, from + limit);
+    const selectedRequests = filteredRequests.slice(
+      from,
+      from + limit
+    );
 
+    // 未ログイン利用者には施設プロフィール情報を返さない。
+    // selectedRequests の型を維持したまま施設情報だけを null にする。
     const requests: typeof selectedRequests = selectedRequests.map((item) => {
       const facility = item.facilities;
-      const safeFacility =
-        facility && typeof facility === "object"
-          ? (() => {
-              const { users: _ownerJoin, ...publicFacility } = facility as any;
-              return publicFacility;
-            })()
-          : facility;
-
-      const normalizedItem = {
-        ...item,
-        request_type:
-          item.request_type === "festival" ? "live" : item.request_type,
-      };
+      const safeFacility = facility && typeof facility === "object"
+        ? (() => {
+            const { users: _ownerJoin, ...publicFacility } = facility as any;
+            return publicFacility;
+          })()
+        : facility;
 
       return canViewPerformerDetails
-        ? { ...normalizedItem, facilities: safeFacility }
+        ? { ...item, facilities: safeFacility }
         : {
-            ...normalizedItem,
+            ...item,
             venue_address: null,
             facilities: null,
           };
     });
 
+    // ログイン中の演奏者の応募状況を取得
     let requestsWithApplicationStatus = requests.map((item) => ({
       ...item,
       application_status: null as string | null,
@@ -546,7 +575,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       {
-        requests: requestsWithApplicationStatus,
+        requests: requestsWithApplicationStatus.map((item) => ({
+          ...item,
+          request_type: item.request_type === "festival" ? "live" : item.request_type,
+        })),
         total,
         page,
         limit,
@@ -648,13 +680,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // festival は旧データとの互換性用。新規登録は live に統一
-    const normalizedRequestType =
-      requestType === "festival" ? "live" : requestType;
-
     if (
-      normalizedRequestType !== "performance" &&
-      normalizedRequestType !== "rental" &&
+      requestType !== "performance" && requestType !== "rental" &&
       (!Number.isInteger(Number(maxParticipants)) ||
         Number(maxParticipants) < 1)
     ) {
@@ -689,7 +716,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (
-      !["session", "rental"].includes(normalizedRequestType) &&
+      !["rental", "session"].includes(requestType) &&
       reward != null &&
       reward !== "" &&
       (!Number.isInteger(Number(reward)) || Number(reward) < 0)
@@ -701,7 +728,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (
-      ["performance", "live", "session"].includes(normalizedRequestType) &&
+      ["performance", "live", "festival", "session"].includes(requestType) &&
       rentalFee != null &&
       rentalFee !== ""
     ) {
@@ -712,7 +739,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (
-      normalizedRequestType === "rental" &&
+      requestType === "rental" &&
       participationFee != null &&
       participationFee !== ""
     ) {
@@ -738,18 +765,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (
-      normalizedRequestType === "session"
-        ? applicationDeadline > performanceDate
-        : applicationDeadline >= performanceDate
-    ) {
+    if (requestType === "session" ? applicationDeadline > performanceDate : applicationDeadline >= performanceDate) {
       return NextResponse.json(
-        {
-          error:
-            normalizedRequestType === "session"
-              ? "応募期限は開催日当日までに設定してください"
-              : "応募期限は演奏日の前日までに設定してください",
-        },
+        { error: requestType === "session" ? "セッションの応募期限は開催日当日までに設定してください" : "応募期限は演奏日の前日までに設定してください" },
         { status: 400 }
       );
     }
@@ -773,12 +791,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let normalizedTargetLevels: TargetLevel[];
-
-    if (normalizedRequestType === "rental") {
-      normalizedTargetLevels = [...VALID_TARGET_LEVELS];
-    } else {
-      if (
+    if (
+      requestType !== "rental" && (
         !Array.isArray(targetLevels) ||
         targetLevels.length === 0 ||
         !targetLevels.every(
@@ -786,29 +800,24 @@ export async function POST(request: NextRequest) {
             typeof level === "string" &&
             VALID_TARGET_LEVELS.includes(level as TargetLevel)
         )
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "募集対象レベルを1つ以上選択してください。選択できるレベルは初心者・アマチュア・プロです。",
-          },
-          { status: 400 }
-        );
-      }
-
-      normalizedTargetLevels = Array.from(
-        new Set<TargetLevel>(targetLevels)
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "募集対象レベルを1つ以上選択してください。選択できるレベルは初心者・アマチュア・プロです。",
+        },
+        { status: 400 }
       );
     }
 
-    // 謝礼ありの募集対象はアマチュア・プロに限定
-    if (
-      !["session", "rental"].includes(normalizedRequestType) &&
-      Number(reward) > 0 &&
-      normalizedTargetLevels.includes("beginner")
-    ) {
+    const normalizedTargetLevels = requestType === "rental"
+      ? [...VALID_TARGET_LEVELS]
+      : Array.from(new Set<TargetLevel>(targetLevels));
+
+    if (reward != null && reward !== "" && Number(reward) > 0 && normalizedTargetLevels.includes("beginner") && !["session", "rental"].includes(requestType)) {
       return NextResponse.json(
-        { error: "謝礼ありの募集対象はアマチュア・プロのみです" },
+        { error: "謝礼ありの案件では初心者を募集対象にできません。アマチュア・プロから選択してください。" },
         { status: 400 }
       );
     }
@@ -881,39 +890,25 @@ export async function POST(request: NextRequest) {
         end_time: endTime,
         area: area || null,
         venue_address: venueAddress || null,
-        instruments:
-          normalizedRequestType === "rental"
-            ? []
-            : Array.isArray(instruments)
-              ? instruments
-              : [],
-        genres:
-          normalizedRequestType === "rental"
-            ? []
-            : Array.isArray(genres)
-              ? genres
-              : [],
+        instruments: requestType === "rental" ? [] : Array.isArray(instruments) ? instruments : [],
+        genres: requestType === "rental" ? [] : Array.isArray(genres) ? genres : [],
         reward:
-          ["session", "rental"].includes(normalizedRequestType)
+          ["rental", "session"].includes(requestType)
             ? null
             : reward !== "" && reward !== null && reward !== undefined
               ? Number(reward)
               : null,
-        request_type: normalizedRequestType,
+        request_type: requestType === "festival" ? "live" : requestType,
         max_participants:
-          normalizedRequestType === "performance"
-            ? null
-            : normalizedRequestType === "rental"
-              ? 1
-              : Number(maxParticipants),
+          requestType === "rental" ? 1 : requestType !== "performance" ? Number(maxParticipants) : null,
         participation_fee:
-          ["live", "session"].includes(normalizedRequestType) &&
+          ["live", "festival", "session"].includes(requestType) &&
           participationFee !== "" &&
           participationFee != null
             ? Number(participationFee)
             : null,
         rental_fee:
-          normalizedRequestType === "rental" &&
+          requestType === "rental" &&
           rentalFee !== "" &&
           rentalFee != null
             ? Number(rentalFee)

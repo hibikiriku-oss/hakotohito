@@ -1,9 +1,7 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
 import liff from "@line/liff";
-import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 const prefectures = [
   "北海道",
@@ -18,6 +16,20 @@ const prefectures = [
   "沖縄県",
 ];
 
+const instrumentOptions = [
+  "ピアノ", "ギター", "ウクレレ", "バイオリン", "ビオラ",
+  "チェロ", "コントラバス", "フルート", "クラリネット",
+  "サックス", "トランペット", "トロンボーン", "リコーダー",
+  "ハーモニカ", "オカリナ", "箏", "尺八", "和太鼓",
+  "打楽器", "声楽・歌",
+];
+
+const genreOptions = [
+  "クラシック", "ポップス", "ジャズ", "演歌・歌謡曲",
+  "童謡・唱歌", "アニメ・ゲーム音楽", "映画音楽",
+  "民謡", "邦楽", "ロック", "フォーク", "ゴスペル",
+];
+
 const statusLevelOptions = [
   { value: "beginner", label: "初心者", description: "演奏を始めたばかりの方" },
   { value: "amateur", label: "アマチュア", description: "趣味や経験を活かして演奏する方" },
@@ -30,6 +42,7 @@ const inputClass =
 const checkboxClass =
   "flex items-center gap-2 rounded-xl border p-3 text-sm cursor-pointer";
 
+// 日本時間（Asia/Tokyo）で今日の日付を YYYY-MM-DD 形式で取得
 function getJapanToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
@@ -45,6 +58,7 @@ function getJapanToday(): string {
   return `${year}-${month}-${day}`;
 }
 
+// YYYY-MM-DD の日付を1日進める／戻す
 function shiftDate(date: string, days: number): string {
   const [year, month, day] = date.split("-").map(Number);
   const result = new Date(Date.UTC(year, month - 1, day + days));
@@ -64,6 +78,7 @@ function parseCustomValues(value: string) {
 }
 
 export default function FacilityRequestPage() {
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [performanceDate, setPerformanceDate] = useState("");
@@ -80,9 +95,11 @@ export default function FacilityRequestPage() {
 
   const [instruments, setInstruments] = useState<string[]>([]);
   const [otherInstrument, setOtherInstrument] = useState("");
+
   const [genres, setGenres] = useState<string[]>([]);
   const [otherGenre, setOtherGenre] = useState("");
 
+  // 募集対象レベル。複数選択可能。
   const [targetLevels, setTargetLevels] = useState<string[]>([
     "beginner",
     "amateur",
@@ -93,37 +110,17 @@ export default function FacilityRequestPage() {
   const [maxParticipants, setMaxParticipants] = useState("");
   const [participationFee, setParticipationFee] = useState("");
   const [rentalFee, setRentalFee] = useState("");
+
   const [reward, setReward] = useState("");
   const [loading, setLoading] = useState(false);
-
+  const isRentalRequest = requestType === "rental";
+  const isSessionRequest = requestType === "session";
+  
   const japanToday = getJapanToday();
   const minPerformanceDate = shiftDate(japanToday, 1);
-
-  // セッションは開催日当日、それ以外は開催日前日まで
   const maxApplicationDeadline = performanceDate
-    ? requestType === "session"
-      ? performanceDate
-      : shiftDate(performanceDate, -1)
+    ? shiftDate(performanceDate, -1)
     : undefined;
-
-  const isRental = requestType === "rental";
-  const isSession = requestType === "session";
-  const isLiveOrFestival = requestType === "live";
-  const hasRewardSetting = !isRental && !isSession;
-
-  // 報酬ありの場合は初心者を募集対象から除外
-  const availableStatusLevelOptions =
-    Number(reward) > 0
-      ? statusLevelOptions.filter((item) => item.value !== "beginner")
-      : statusLevelOptions;
-
-  useEffect(() => {
-    if (Number(reward) > 0) {
-      setTargetLevels((current) =>
-        current.filter((level) => level !== "beginner")
-      );
-    }
-  }, [reward]);
 
   useEffect(() => {
     async function initLiff() {
@@ -145,17 +142,14 @@ export default function FacilityRequestPage() {
         }
 
         const idToken = liff.getIDToken();
-
         if (idToken) {
           try {
             const facilityResponse = await fetch("/api/facilities", {
               headers: { Authorization: `Bearer ${idToken}` },
               cache: "no-store",
             });
-
             if (facilityResponse.ok) {
               const facilityData = await facilityResponse.json();
-
               setRegisteredFacilityAddress(
                 typeof facilityData.facility?.address === "string"
                   ? facilityData.facility.address
@@ -163,7 +157,7 @@ export default function FacilityRequestPage() {
               );
             }
           } catch {
-            // 住所のコピー補助が使えない場合も手入力で登録可能
+            // 施設登録住所のコピー補助が使えない場合も、住所の手入力で募集を作成できる。
           }
         }
       } catch (error) {
@@ -187,31 +181,13 @@ export default function FacilityRequestPage() {
     );
   };
 
-  const handleRequestTypeChange = (value: string) => {
-    setRequestType(value);
-
-    if (value === "rental") {
-      setMaxParticipants("1");
-      setTargetLevels(["beginner", "amateur", "pro"]);
-    } else if (requestType === "rental") {
-      setMaxParticipants("");
-    }
-
-    if (value === "session") {
-      setReward("");
-    }
-  };
-
   const handlePerformanceDateChange = (value: string) => {
     setPerformanceDate(value);
 
-    if (!value) return;
-
-    const maxDeadline =
-      requestType === "session" ? value : shiftDate(value, -1);
-
-    if (applicationDeadline > maxDeadline) {
-      setApplicationDeadline(maxDeadline);
+    // セッションは開催日当日まで、それ以外は前日まで応募期限を設定できる。
+    const latestDeadline = requestType === "session" ? value : shiftDate(value, -1);
+    if (value && applicationDeadline > latestDeadline) {
+      setApplicationDeadline(latestDeadline);
     }
   };
 
@@ -231,6 +207,7 @@ export default function FacilityRequestPage() {
       return;
     }
 
+    // 日本時間を基準に日付を検証する
     const today = getJapanToday();
 
     if (performanceDate <= today) {
@@ -243,16 +220,8 @@ export default function FacilityRequestPage() {
       return;
     }
 
-    const deadlineIsInvalid = isSession
-      ? applicationDeadline > performanceDate
-      : applicationDeadline >= performanceDate;
-
-    if (deadlineIsInvalid) {
-      alert(
-        isSession
-          ? "セッションの応募期限は開催日当日までに設定してください"
-          : "応募期限は演奏日の前日までに設定してください"
-      );
+    if (requestType === "session" ? applicationDeadline > performanceDate : applicationDeadline >= performanceDate) {
+      alert(requestType === "session" ? "セッションの応募期限は開催日当日までに設定してください" : "応募期限は演奏日の前日までに設定してください");
       return;
     }
 
@@ -261,23 +230,17 @@ export default function FacilityRequestPage() {
       return;
     }
 
-    if (!isRental && targetLevels.length === 0) {
+    if (!isRentalRequest && targetLevels.length === 0) {
       alert("募集する演奏者のレベルを1つ以上選択してください");
       return;
     }
-
-    if (
-      !isRental &&
-      Number(reward) > 0 &&
-      targetLevels.includes("beginner")
-    ) {
-      alert("報酬ありの依頼では初心者を募集対象にできません");
+    if (!isRentalRequest && !isSessionRequest && reward.trim() !== "" && Number(reward) > 0 && targetLevels.includes("beginner")) {
+      alert("謝礼ありの案件では初心者を募集対象にできません。アマチュア・プロから選択してください。");
       return;
     }
 
     if (
-      !isRental &&
-      requestType !== "performance" &&
+      requestType !== "performance" && !isRentalRequest &&
       (!maxParticipants ||
         !Number.isInteger(Number(maxParticipants)) ||
         Number(maxParticipants) < 1)
@@ -305,15 +268,14 @@ export default function FacilityRequestPage() {
     }
 
     if (
-      hasRewardSetting &&
-      reward !== "" &&
+      !isRentalRequest && !isSessionRequest && reward !== "" &&
       (!Number.isInteger(Number(reward)) || Number(reward) < 0)
     ) {
       alert("謝礼は0円以上の整数で入力してください");
       return;
     }
 
-    const idToken = liff.getIDToken();
+        const idToken = liff.getIDToken();
 
     if (!idToken) {
       alert("LINEの本人確認情報を取得できません。再ログインしてください。");
@@ -324,23 +286,19 @@ export default function FacilityRequestPage() {
       ? `${prefecture}${municipality.trim()}`
       : "";
 
-    const finalInstruments = isRental
-      ? []
-      : [
-          ...new Set([
-            ...instruments,
-            ...parseCustomValues(otherInstrument),
-          ]),
-        ];
+    const finalInstruments = [
+      ...new Set([
+        ...instruments,
+        ...parseCustomValues(otherInstrument),
+      ]),
+    ];
 
-    const finalGenres = isRental
-      ? []
-      : [
-          ...new Set([
-            ...genres,
-            ...parseCustomValues(otherGenre),
-          ]),
-        ];
+    const finalGenres = [
+      ...new Set([
+        ...genres,
+        ...parseCustomValues(otherGenre),
+      ]),
+    ];
 
     try {
       setLoading(true);
@@ -362,34 +320,21 @@ export default function FacilityRequestPage() {
           venue_address: venueAddress.trim() || null,
           instruments: finalInstruments,
           genres: finalGenres,
-
-          // レンタル・セッションには謝礼を設定しない
-          reward: hasRewardSetting && reward !== "" ? Number(reward) : null,
-
-          // レンタルはレベル制限なし
-          targetLevels: isRental
-            ? ["beginner", "amateur", "pro"]
-            : targetLevels,
-
-          // ライブとフェスは live に統一
+          reward: isRentalRequest || isSessionRequest ? null : reward,
+          targetLevels: isRentalRequest ? ["beginner", "amateur", "pro"] : targetLevels,
           requestType,
-
-          // レンタルは必ず1名
-          maxParticipants: isRental
-            ? 1
-            : requestType !== "performance"
-              ? Number(maxParticipants)
-              : null,
-
+          maxParticipants:
+            isRentalRequest ? 1 : requestType !== "performance" ? Number(maxParticipants) : null,
           participationFee:
-            ["live", "session"].includes(requestType)
+            requestType === "live" ||
+            requestType === "festival" ||
+            requestType === "session"
               ? participationFee !== ""
                 ? Number(participationFee)
                 : null
               : null,
-
           rentalFee:
-            isRental && rentalFee !== ""
+            requestType === "rental" && rentalFee !== ""
               ? Number(rentalFee)
               : null,
         }),
@@ -436,15 +381,16 @@ export default function FacilityRequestPage() {
         </header>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* 基本情報 */}
           <section className="bg-white border border-gray-200 rounded-2xl p-5">
+            
             <div className="mb-5">
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 募集タイプ <span className="text-red-500">＊必須</span>
               </label>
-
               <select
                 value={requestType}
-                onChange={(e) => handleRequestTypeChange(e.target.value)}
+                onChange={(e) => setRequestType(e.target.value)}
                 className={inputClass}
               >
                 <option value="performance">演奏案件</option>
@@ -454,12 +400,11 @@ export default function FacilityRequestPage() {
               </select>
             </div>
 
-            {!isRental && requestType !== "performance" && (
+            {requestType !== "performance" && !isRentalRequest && (
               <div className="mb-5">
                 <label className="font-bold text-sm text-gray-800 mb-2 block">
                   最大参加人数 <span className="text-red-500">＊必須</span>
                 </label>
-
                 <input
                   type="number"
                   min="1"
@@ -470,23 +415,16 @@ export default function FacilityRequestPage() {
                   className={inputClass}
                   required
                 />
-
                 <p className="text-xs text-gray-500 mt-2">
                   この募集で受け入れる演奏者の最大人数です。
                 </p>
               </div>
             )}
-
-            {isRental && (
-              <div className="mb-5 rounded-xl bg-gray-50 p-3 text-sm text-gray-700">
-                レンタルの募集人数は1名に固定されています。
-              </div>
-            )}
-
+            
             <div className="mb-5">
               <h2 className="font-bold text-gray-900">基本情報</h2>
               <p className="text-xs text-gray-400 mt-1">
-                依頼の基本的な情報を入力してください。
+                演奏案件の基本的な情報を入力してください。
               </p>
             </div>
 
@@ -494,7 +432,6 @@ export default function FacilityRequestPage() {
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 依頼タイトル <span className="text-red-500">＊必須</span>
               </label>
-
               <input
                 type="text"
                 value={title}
@@ -509,7 +446,6 @@ export default function FacilityRequestPage() {
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 演奏日 <span className="text-red-500">＊必須</span>
               </label>
-
               <input
                 type="date"
                 value={performanceDate}
@@ -518,7 +454,6 @@ export default function FacilityRequestPage() {
                 className={inputClass}
                 required
               />
-
               <p className="text-xs text-gray-500 mt-2">
                 演奏日は明日以降の日付を選択してください。
               </p>
@@ -528,22 +463,18 @@ export default function FacilityRequestPage() {
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 応募期限 <span className="text-red-500">＊必須</span>
               </label>
-
               <input
                 type="date"
                 value={applicationDeadline}
                 min={japanToday}
-                max={maxApplicationDeadline}
+                max={isSessionRequest ? performanceDate || undefined : maxApplicationDeadline}
                 onChange={(e) => setApplicationDeadline(e.target.value)}
                 className={inputClass}
                 required
               />
-
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
                 応募期限当日までは応募できます。期限の翌日になると募集一覧から非表示になります。
-                {isSession
-                  ? "セッションは開催日当日まで応募期限を設定できます。"
-                  : "応募期限は演奏日の前日まで設定できます。"}
+                応募期限はセッションのみ開催日当日まで、それ以外は開催日の前日まで設定できます。
               </p>
             </div>
 
@@ -551,7 +482,6 @@ export default function FacilityRequestPage() {
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 演奏時間 <span className="text-red-500">＊必須</span>
               </label>
-
               <div className="flex items-center gap-2">
                 <input
                   type="time"
@@ -571,11 +501,11 @@ export default function FacilityRequestPage() {
               </div>
             </div>
 
+            {/* 開催エリア */}
             <div className="mt-5">
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 開催エリア（市区町村）
               </label>
-
               <p className="text-xs text-gray-500 mb-3">
                 演奏者の活動地域と合わせるため、市区町村まで入力してください。
               </p>
@@ -612,11 +542,9 @@ export default function FacilityRequestPage() {
               <label className="font-bold text-sm text-gray-800 mb-2 block">
                 開催場所の住所（任意）
               </label>
-
               <p className="text-xs text-amber-700 leading-relaxed mb-3">
                 入力した住所は、アプリ内のログイン済み演奏者に公開されます。施設登録住所は自動では公開されません。公開してよい開催場所の住所だけを入力してください。
               </p>
-
               {registeredFacilityAddress && (
                 <button
                   type="button"
@@ -626,7 +554,6 @@ export default function FacilityRequestPage() {
                   施設登録住所を開催場所に使用
                 </button>
               )}
-
               <textarea
                 value={venueAddress}
                 onChange={(e) => setVenueAddress(e.target.value)}
@@ -635,181 +562,165 @@ export default function FacilityRequestPage() {
                 placeholder="例：愛知県名古屋市..."
                 className={`${inputClass} resize-y`}
               />
-
               <p className="text-xs text-gray-400 mt-1 text-right">
                 {venueAddress.length}/500文字
               </p>
             </div>
           </section>
 
-          {!isRental && (
-            <section className="bg-white border border-gray-200 rounded-2xl p-5">
-              <div className="mb-4">
-                <h2 className="font-bold text-gray-900">
-                  募集する演奏者のレベル
-                  <span className="text-red-500 ml-1">＊必須</span>
-                </h2>
+          {/* 募集する演奏者のレベル */}
+          {!isRentalRequest && <section className="bg-white border border-gray-200 rounded-2xl p-5">
+            <div className="mb-4">
+              <h2 className="font-bold text-gray-900">
+                募集する演奏者のレベル
+                <span className="text-red-500 ml-1">＊必須</span>
+              </h2>
+              <p className="text-xs text-gray-500 mt-2 leading-relaxed">
+                この依頼に応募できる演奏者のレベルを選択してください。
+                複数選択できます。
+              </p>
+            </div>
 
-                <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                  この依頼に応募できる演奏者のレベルを選択してください。
-                  複数選択できます。
-                  {Number(reward) > 0 &&
-                    " 報酬ありの依頼ではアマチュア・プロのみ選択できます。"}
-                </p>
-              </div>
+            <div className="space-y-2">
+              {statusLevelOptions.map((item) => (
+                <label
+                  key={item.value}
+                  className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
+                    targetLevels.includes(item.value)
+                      ? "border-black bg-gray-100"
+                      : "border-gray-200 bg-white"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={targetLevels.includes(item.value)}
+                    onChange={() =>
+                      toggleChoice(
+                        item.value,
+                        targetLevels,
+                        setTargetLevels
+                      )
+                    }
+                  />
+                  <span>
+                    <span className="block text-sm font-bold text-gray-900">
+                      {item.label}
+                    </span>
+                    <span className="block text-xs text-gray-500 mt-1">
+                      {item.description}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
 
-              <div className="space-y-2">
-                {availableStatusLevelOptions.map((item) => (
+            <p className="text-xs text-gray-500 mt-3">
+              選択中：
+              {statusLevelOptions
+                .filter((item) => targetLevels.includes(item.value))
+                .map((item) => item.label)
+                .join("・") || "未選択"}
+            </p>
+          </section>}
+
+          {/* 希望する演奏 */}
+          {!isRentalRequest && <section className="bg-white border border-gray-200 rounded-2xl p-5">
+            <div className="mb-5">
+              <h2 className="font-bold text-gray-900">希望する演奏</h2>
+              <p className="text-xs text-gray-400 mt-1">
+                希望する楽器や音楽ジャンルを選択してください。複数選べます。
+              </p>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-sm text-gray-800 mb-3">
+                希望する楽器
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                {instrumentOptions.map((item) => (
                   <label
-                    key={item.value}
-                    className={`flex items-start gap-3 rounded-xl border p-4 cursor-pointer transition ${
-                      targetLevels.includes(item.value)
+                    key={item}
+                    className={`${checkboxClass} ${
+                      instruments.includes(item)
                         ? "border-black bg-gray-100"
-                        : "border-gray-200 bg-white"
+                        : "border-gray-200"
                     }`}
                   >
                     <input
                       type="checkbox"
-                      className="mt-1"
-                      checked={targetLevels.includes(item.value)}
+                      checked={instruments.includes(item)}
                       onChange={() =>
-                        toggleChoice(item.value, targetLevels, setTargetLevels)
+                        toggleChoice(item, instruments, setInstruments)
                       }
                     />
-
-                    <span>
-                      <span className="block text-sm font-bold text-gray-900">
-                        {item.label}
-                      </span>
-                      <span className="block text-xs text-gray-500 mt-1">
-                        {item.description}
-                      </span>
-                    </span>
+                    <span>{item}</span>
                   </label>
                 ))}
               </div>
 
-              <p className="text-xs text-gray-500 mt-3">
-                選択中：
-                {availableStatusLevelOptions
-                  .filter((item) => targetLevels.includes(item.value))
-                  .map((item) => item.label)
-                  .join("・") || "未選択"}
+              <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
+                その他の楽器（任意）
+              </label>
+              <input
+                type="text"
+                value={otherInstrument}
+                onChange={(e) => setOtherInstrument(e.target.value)}
+                placeholder="例：二胡、バンドネオン"
+                className={inputClass}
+              />
+              <p className="text-xs text-gray-400 mt-2">
+                複数ある場合は「,」または「、」で区切れます。
               </p>
-            </section>
-          )}
+            </div>
 
-          {!isRental && (
-            <section className="bg-white border border-gray-200 rounded-2xl p-5">
-              <div className="mb-5">
-                <h2 className="font-bold text-gray-900">希望する演奏</h2>
-                <p className="text-xs text-gray-400 mt-1">
-                  希望する楽器や音楽ジャンルを選択してください。複数選べます。
-                </p>
+            <div className="mt-6 border-t border-gray-100 pt-5">
+              <h3 className="font-bold text-sm text-gray-800 mb-3">
+                希望する音楽ジャンル
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                {genreOptions.map((item) => (
+                  <label
+                    key={item}
+                    className={`${checkboxClass} ${
+                      genres.includes(item)
+                        ? "border-black bg-gray-100"
+                        : "border-gray-200"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={genres.includes(item)}
+                      onChange={() => toggleChoice(item, genres, setGenres)}
+                    />
+                    <span>{item}</span>
+                  </label>
+                ))}
               </div>
 
-              <div>
-                <h3 className="font-bold text-sm text-gray-800 mb-3">
-                  希望する楽器
-                </h3>
+              <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
+                その他のジャンル（任意）
+              </label>
+              <input
+                type="text"
+                value={otherGenre}
+                onChange={(e) => setOtherGenre(e.target.value)}
+                placeholder="例：ボサノバ、タンゴ"
+                className={inputClass}
+              />
+              <p className="text-xs text-gray-400 mt-2">
+                複数ある場合は「,」または「、」で区切れます。
+              </p>
+            </div>
+          </section>}
 
-                <div className="grid grid-cols-2 gap-2">
-                  {instrumentOptions.map((item) => (
-                    <label
-                      key={item}
-                      className={`${checkboxClass} ${
-                        instruments.includes(item)
-                          ? "border-black bg-gray-100"
-                          : "border-gray-200"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={instruments.includes(item)}
-                        onChange={() =>
-                          toggleChoice(item, instruments, setInstruments)
-                        }
-                      />
-                      <span>{item}</span>
-                    </label>
-                  ))}
-                </div>
-
-                <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
-                  その他の楽器（任意）
-                </label>
-
-                <input
-                  type="text"
-                  value={otherInstrument}
-                  onChange={(e) => setOtherInstrument(e.target.value)}
-                  placeholder="例：二胡、バンドネオン"
-                  className={inputClass}
-                />
-
-                <p className="text-xs text-gray-400 mt-2">
-                  複数ある場合は「,」または「、」で区切れます。
-                </p>
-              </div>
-
-              <div className="mt-6 border-t border-gray-100 pt-5">
-                <h3 className="font-bold text-sm text-gray-800 mb-3">
-                  希望する音楽ジャンル
-                </h3>
-
-                <div className="grid grid-cols-2 gap-2">
-                  {genreOptions.map((item) => (
-                    <label
-                      key={item}
-                      className={`${checkboxClass} ${
-                        genres.includes(item)
-                          ? "border-black bg-gray-100"
-                          : "border-gray-200"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={genres.includes(item)}
-                        onChange={() =>
-                          toggleChoice(item, genres, setGenres)
-                        }
-                      />
-                      <span>{item}</span>
-                    </label>
-                  ))}
-                </div>
-
-                <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
-                  その他のジャンル（任意）
-                </label>
-
-                <input
-                  type="text"
-                  value={otherGenre}
-                  onChange={(e) => setOtherGenre(e.target.value)}
-                  placeholder="例：ボサノバ、タンゴ"
-                  className={inputClass}
-                />
-
-                <p className="text-xs text-gray-400 mt-2">
-                  複数ある場合は「,」または「、」で区切れます。
-                </p>
-
-                <p className="text-xs text-gray-500 mt-3">
-                  ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
-                </p>
-              </div>
-            </section>
-          )}
-
-          {["live", "session"].includes(requestType) && (
+          {/* 参加費・レンタル利用料金 */}
+          {["live", "festival", "session"].includes(requestType) && (
             <section className="bg-white border border-gray-200 rounded-2xl p-5">
               <h2 className="font-bold text-gray-900 mb-2">参加費</h2>
-
               <p className="text-xs text-gray-500 mb-4">
                 演奏者がイベントに参加する際の料金です。無料の場合は空欄にできます。
               </p>
-
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -822,17 +733,18 @@ export default function FacilityRequestPage() {
                 />
                 <span className="font-bold text-gray-600">円</span>
               </div>
+              <p className="text-xs text-gray-500 mt-2">
+                参加費が設定された場合、マッチ成立ごとに施設側へ参加費の1%分のコイン手数料を適用する想定です。
+              </p>
             </section>
           )}
 
-          {isRental && (
+          {requestType === "rental" && (
             <section className="bg-white border border-gray-200 rounded-2xl p-5">
               <h2 className="font-bold text-gray-900 mb-2">レンタル利用料金</h2>
-
               <p className="text-xs text-gray-500 mb-4">
                 演奏者が施設に支払う利用料金です。
               </p>
-
               <div className="flex items-center gap-2">
                 <input
                   type="number"
@@ -848,34 +760,39 @@ export default function FacilityRequestPage() {
             </section>
           )}
 
-          {hasRewardSetting && (
-            <section className="bg-white border border-gray-200 rounded-2xl p-5">
-              <div className="mb-5">
-                <h2 className="font-bold text-gray-900">謝礼</h2>
-                <p className="text-xs text-gray-400 mt-1">
-                  演奏に対する謝礼を設定できます。
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={reward}
-                  onChange={(e) => setReward(e.target.value)}
-                  placeholder="例：5000"
-                  className={inputClass}
-                />
-                <span className="font-bold text-gray-600">円</span>
-              </div>
-
-              <p className="text-xs text-gray-400 mt-2">
-                無償の場合は空欄でも登録できます。
+          {/* 謝礼 */}
+          {!isRentalRequest && !isSessionRequest && <section className="bg-white border border-gray-200 rounded-2xl p-5">
+            <div className="mb-5">
+              <h2 className="font-bold text-gray-900">謝礼</h2>
+              <p className="text-xs text-gray-400 mt-1">
+                演奏に対する謝礼を設定できます。
               </p>
-            </section>
-          )}
+            </div>
 
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min="0"
+                value={reward}
+                onChange={(e) => {
+                  const nextReward = e.target.value;
+                  setReward(nextReward);
+                  if (nextReward.trim() !== "" && Number(nextReward) > 0) {
+                    setTargetLevels((current) => current.filter((level) => level !== "beginner"));
+                  }
+                }}
+                placeholder="例：5000"
+                className={inputClass}
+              />
+              <span className="font-bold text-gray-600">円</span>
+            </div>
+
+            <p className="text-xs text-gray-400 mt-2">
+              無償の場合は空欄でも登録できます。
+            </p>
+          </section>}
+
+          {/* 依頼内容 */}
           <section className="bg-white border border-gray-200 rounded-2xl p-5">
             <div className="mb-5">
               <h2 className="font-bold text-gray-900">依頼内容</h2>
@@ -893,6 +810,7 @@ export default function FacilityRequestPage() {
             />
           </section>
 
+          {/* 登録 */}
           <div className="pt-1 pb-6">
             <button
               type="submit"

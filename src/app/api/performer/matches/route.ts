@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -77,11 +77,11 @@ const MATCH_SELECT = `
 export async function GET(request: NextRequest) {
   try {
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+const token = authorization?.startsWith("Bearer ")
+  ? authorization.slice("Bearer ".length)
+  : "";
 
-    if (!idToken) {
+    if (!token) {
       return privateJson(
         {
           error: "LINEの本人確認情報がありません。再ログインしてください。",
@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
     if (!verified) {
       return privateJson(

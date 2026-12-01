@@ -1,6 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -24,22 +25,20 @@ export async function GET(
   context: RouteContext
 ) {
   try {
-    // LINEログイン確認
     const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice(7)
-      : null;
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim() ?? "";
 
-    if (!idToken) {
+    if (!token) {
       return NextResponse.json(
         { error: "ログインが必要です" },
         { status: 401, headers: noStoreHeaders }
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    const verified = await verifyLineBearerToken(token);
 
-    if (!verified) {
+    if (!verified?.userId) {
       return NextResponse.json(
         {
           error:
@@ -102,7 +101,6 @@ export async function GET(
       );
     }
 
-    // 完了済みの演奏に限定する
     const { data: completedMatches, error: matchesError } =
       await supabase
         .from("matches")

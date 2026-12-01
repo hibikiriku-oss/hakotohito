@@ -1,3 +1,5 @@
+> **2026-11-28追記：この手順は旧版です。** 統合後のStripe migration番号・追加migration 011/012・paid_reviewの失敗Refund回復・最新のTest/Live隔離条件を反映していません。現在の監査・候補適用順・停止条件は `docs/20261128_STRIPE_COIN_PURCHASE_FINAL_AUDIT_AND_ROLLOUT.md` を正としてください。この旧runbookのmigration順をそのまま使用しないでください。
+
 # V48 コイン購入再開候補 — 本番DB適用手順（2026-11-23）
 
 ## 適用対象と前提

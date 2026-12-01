@@ -134,8 +134,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const requestList =
-      requests || [];
+    const requestList = (requests || []).map((item) => ({
+      ...item,
+      request_type: item.request_type === "festival" ? "live" : item.request_type,
+    }));
 
     /*
      * 案件に紐づくマッチング履歴を取得する。

@@ -1,6 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
+import { verifyLineBearerToken } from "@/lib/line-auth";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -17,9 +18,9 @@ const UUID_PATTERN =
 async function getAuthenticatedPerformer(request: NextRequest) {
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+  const token = match?.[1]?.trim();
 
-  if (!idToken) {
+  if (!token) {
     return {
       error: NextResponse.json(
         { error: "LINEの認証情報がありません。再ログインしてください" },
@@ -28,7 +29,7 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     };
   }
 
-  const verified = await verifyLineIdToken(idToken);
+  const verified = await verifyLineBearerToken(token);
 
   if (!verified) {
     return {
@@ -524,7 +525,12 @@ export async function POST(request: NextRequest) {
       const errorCode = creation?.errorCode;
       if (["already_member", "pending_invitation"].includes(errorCode)) {
         return NextResponse.json(
-          { error: errorCode === "already_member" ? "この演奏者はすでにバンドのメンバーです" : "この演奏者には、すでに未回答の招待を送っています" },
+          {
+            error:
+              errorCode === "already_member"
+                ? "この演奏者はすでにバンドのメンバーです"
+                : "この演奏者には、すでに未回答の招待を送っています",
+          },
           { status: 409 }
         );
       }
@@ -540,7 +546,10 @@ export async function POST(request: NextRequest) {
           { status: 404 }
         );
       }
-      if (errorCode === "invitee_not_found" || errorCode === "inviter_inactive") {
+      if (
+        errorCode === "invitee_not_found" ||
+        errorCode === "inviter_inactive"
+      ) {
         return NextResponse.json(
           { error: "招待相手または招待者のアカウントを確認できませんでした" },
           { status: 403 }
@@ -552,6 +561,7 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
+
     const invitation = creation.invitation;
     const createdBand = creation.band;
 

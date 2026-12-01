@@ -13,11 +13,6 @@ type LineVerifyResponse = {
   iss?: string;
 };
 
-type LineVerifyErrorResponse = {
-  error?: string;
-  error_description?: string;
-};
-
 type LineAccessTokenVerifyResponse = {
   client_id?: string;
   expires_in?: number;
@@ -58,17 +53,7 @@ export async function verifyLineIdToken(
     });
 
     if (!response.ok) {
-      const errorBody =
-        (await response.json().catch(() => null)) as
-          | LineVerifyErrorResponse
-          | null;
-
-      console.error("LINE IDトークン検証失敗", {
-        status: response.status,
-        error: errorBody?.error ?? "UNKNOWN",
-        errorDescription:
-          errorBody?.error_description ?? "No error description",
-      });
+      console.error("LINE IDトークン検証失敗", { status: response.status });
 
       return null;
     }
@@ -99,10 +84,7 @@ export async function verifyLineIdToken(
 
     return { userId: result.sub! };
   } catch (error) {
-    console.error(
-      "LINE IDトークン検証エラー:",
-      error instanceof Error ? error.name : "UNKNOWN"
-    );
+    console.error("LINE IDトークン検証エラー:", error instanceof Error ? error.name : "UNKNOWN");
     return null;
   }
 }

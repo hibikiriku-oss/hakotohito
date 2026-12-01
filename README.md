@@ -26,3 +26,11 @@ This integrated candidate includes the V48 V12 source tree and the user's local 
 
 ## V48 final remediation package (2026-11-24)
 See `INTEGRATED_PACKAGE_README_20261124.md` and `docs/20261124_V48_FINAL_PACKAGE_NOTES.md` for the source-linked refund, fee lifecycle, withdrawal, and band leadership changes. Apply Supabase migrations in order only after checking the production migration ledger and taking a backup.
+
+
+## Stripe remediation integration candidate
+
+See `docs/20261127_STRIPE_COIN_REMEDIATION_PACKAGE_FINAL.md`, `docs/20261127_MUSIC_OPTION_CONSOLIDATION.md`, and `docs/20261127_INTEGRATED_FULL_PROJECT_STATUS.md`. Stripe Test configuration example is `.env.stripe-test.example`; do not connect Stripe test keys to Production Supabase.
+
+## Stripe wallet / webhook audit — 2026-11-30 revision 037
+See `STRIPE_AUDIT_STATUS_20261130_037.md`, `STRIPE_MIGRATION_DEPENDENCY_REVIEW_037.md`, and the read-only `supabase/STRIPE_MIGRATION_PREFLIGHT_READ_ONLY.sql` before any SQL or deployment work. The candidate remains **NOT APPROVED FOR PRODUCTION APPLICATION** until the target database migration ledger and function definitions are reconciled.

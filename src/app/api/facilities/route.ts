@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { verifyLineBearerToken } from "@/lib/line-auth";
+import { verifyLineIdToken } from "@/lib/line-auth";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -13,7 +13,7 @@ function privateJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(body, { ...init, headers });
 }
 
-function getBearerToken(request: NextRequest) {
+function getIdToken(request: NextRequest) {
   const authorization = request.headers.get("authorization");
 
   return authorization?.startsWith("Bearer ")
@@ -22,9 +22,9 @@ function getBearerToken(request: NextRequest) {
 }
 
 async function getFacilityUser(request: NextRequest) {
-  const token = getBearerToken(request);
+  const idToken = getIdToken(request);
 
-  if (!token) {
+  if (!idToken) {
     return {
       error: "LINEの本人確認情報がありません。再ログインしてください。",
       status: 401,
@@ -32,7 +32,7 @@ async function getFacilityUser(request: NextRequest) {
     };
   }
 
-  const verified = await verifyLineBearerToken(token);
+  const verified = await verifyLineIdToken(idToken);
 
   if (!verified) {
     return {
@@ -285,7 +285,6 @@ export async function PATCH(request: NextRequest) {
         : "";
 
     const avatarType = body.avatarType;
-
     const avatarEmoji =
       typeof body.avatarEmoji === "string"
         ? body.avatarEmoji.trim()
@@ -314,16 +313,13 @@ export async function PATCH(request: NextRequest) {
 
     const { data: facility, error: facilityError } = await supabase
       .from("facilities")
-      .upsert(
-        {
-          user_id: auth.user.id,
-          name,
-          facility_type: facilityType,
-          address,
-          description,
-        },
-        { onConflict: "user_id" }
-      )
+      .update({
+        name,
+        facility_type: facilityType,
+        address,
+        description,
+      })
+      .eq("user_id", auth.user.id)
       .select("id, user_id, name, facility_type, address, description")
       .single();
 

@@ -101,16 +101,13 @@ export default function PerformerRequestDetailPage() {
   // 個人応募状態
   const [personalApplicationStatus, setPersonalApplicationStatus] =
     useState<string | null>(null);
+  const [performerStatusLevel, setPerformerStatusLevel] = useState<string | null>(null);
 
   const [applicationStatusLoading, setApplicationStatusLoading] =
     useState(true);
 
   const [applicationStatusError, setApplicationStatusError] =
     useState(false);
-
-  // ログイン中の演奏者レベル
-  const [performerStatusLevel, setPerformerStatusLevel] =
-    useState<string | null>(null);
 
   const [applicationMode, setApplicationMode] =
     useState<"individual" | "band">("individual");
@@ -193,6 +190,7 @@ export default function PerformerRequestDetailPage() {
       cancelled = true;
     };
   }, []);
+
 
   // 初期データ取得
   useEffect(() => {
@@ -318,22 +316,15 @@ export default function PerformerRequestDetailPage() {
               );
             }
 
-            if (
-              typeof data.performerStatusLevel !== "string" ||
-              !["beginner", "amateur", "pro"].includes(
-                data.performerStatusLevel
-              )
-            ) {
-              throw new Error(
-                "演奏者レベルを確認できませんでした"
-              );
-            }
-
             if (!cancelled) {
               setPersonalApplicationStatus(
                 data.application?.status ?? null
               );
-              setPerformerStatusLevel(data.performerStatusLevel);
+              setPerformerStatusLevel(
+                typeof data.performerStatusLevel === "string"
+                  ? data.performerStatusLevel
+                  : null
+              );
               setApplicationStatusError(false);
             }
           } catch (applicationError) {
@@ -343,7 +334,6 @@ export default function PerformerRequestDetailPage() {
             );
 
             if (!cancelled) {
-              setPerformerStatusLevel(null);
               setApplicationStatusError(true);
             }
           } finally {
@@ -446,6 +436,7 @@ export default function PerformerRequestDetailPage() {
     };
   }, [requestId]);
 
+
   // 選択中のバンドの応募状態を取得
   useEffect(() => {
     let cancelled = false;
@@ -533,22 +524,10 @@ export default function PerformerRequestDetailPage() {
     ? getJapanToday() >
       String(request.application_deadline || "").slice(0, 10)
     : false;
-
-  // 謝礼あり案件はアマチュア・プロのみ応募可能
   const isPaidRequest = Number(request?.reward ?? 0) > 0;
-
-  const canApplyToPaidRequest =
-    ["amateur", "pro"].includes(performerStatusLevel ?? "");
-
-  const paidRequestLevelUnknown =
-    isPaidRequest &&
-    (applicationStatusLoading || applicationStatusError);
-
-  const paidRequestRestricted =
-    isPaidRequest &&
-    !applicationStatusLoading &&
-    !applicationStatusError &&
-    !canApplyToPaidRequest;
+  const isPaidApplicationEligible = ["amateur", "pro"].includes(
+    String(performerStatusLevel ?? "").trim().toLowerCase()
+  );
 
   // お気に入り切り替え
   const handleFavoriteToggle = async () => {
@@ -624,15 +603,13 @@ export default function PerformerRequestDetailPage() {
       return;
     }
 
-    if (applicationStatusLoading || applicationStatusError) {
-      alert("応募状態・演奏者レベルを確認できていません。画面を開き直してください。");
+    if (isPaidRequest && !isPaidApplicationEligible) {
+      alert("謝礼ありの案件はアマチュア・プロのみ応募できます。");
       return;
     }
 
-    if (isPaidRequest && !canApplyToPaidRequest) {
-      alert(
-        "謝礼ありの案件はアマチュア・プロのみ応募できます。プロフィールの演奏者レベルを確認してください。"
-      );
+    if (applicationStatusLoading || applicationStatusError) {
+      alert("応募状態を確認できていません。画面を開き直してください。");
       return;
     }
 
@@ -723,16 +700,8 @@ export default function PerformerRequestDetailPage() {
       return;
     }
 
-    // バンド応募もリーダー本人の演奏者レベルで判定
-    if (applicationStatusLoading || applicationStatusError) {
-      alert("演奏者レベルを確認できていません。画面を開き直してください。");
-      return;
-    }
-
-    if (isPaidRequest && !canApplyToPaidRequest) {
-      alert(
-        "謝礼ありの案件はアマチュア・プロのみ応募できます。プロフィールの演奏者レベルを確認してください。"
-      );
+    if (isPaidRequest && !isPaidApplicationEligible) {
+      alert("謝礼ありの案件はバンドリーダーがアマチュア・プロの場合のみ応募できます。");
       return;
     }
 
@@ -1133,6 +1102,16 @@ export default function PerformerRequestDetailPage() {
               <p className="mt-2 text-sm leading-6 text-gray-500">
                 個人名義またはリーダーを務めるバンド名義で応募できます。
               </p>
+              {isPaidRequest && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+                  謝礼ありの案件はアマチュア・プロのみ応募できます。
+                  {performerStatusLevel
+                    ? isPaidApplicationEligible
+                      ? ` 現在の登録ランク：${performerStatusLevel === "amateur" ? "アマチュア" : "プロ"}`
+                      : " 現在の登録ランクでは応募できません。"
+                    : " 演奏者ランクを確認できないため応募できません。画面を開き直してください。"}
+                </div>
+              )}
             </div>
 
             {/* 応募方法の切り替え */}
@@ -1169,29 +1148,6 @@ export default function PerformerRequestDetailPage() {
                 </button>
               </div>
             </div>
-
-            {/* 謝礼あり案件の応募資格表示 */}
-            {isPaidRequest && paidRequestLevelUnknown && (
-              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="text-sm font-bold text-amber-800">
-                  演奏者レベルを確認できません
-                </p>
-                <p className="mt-1 text-sm leading-6 text-amber-700">
-                  安全のため応募を停止しています。画面を開き直してください。
-                </p>
-              </div>
-            )}
-
-            {isPaidRequest && paidRequestRestricted && (
-              <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4">
-                <p className="text-sm font-bold text-red-700">
-                  この案件には応募できません
-                </p>
-                <p className="mt-1 text-sm leading-6 text-red-600">
-                  謝礼ありの案件はアマチュア・プロのみ応募できます。プロフィールの演奏者レベルを確認してください。
-                </p>
-              </div>
-            )}
 
             {/* 個人応募状態 */}
             {applicationMode === "individual" && (
@@ -1390,8 +1346,7 @@ export default function PerformerRequestDetailPage() {
               }
               disabled={
                 applying ||
-                paidRequestLevelUnknown ||
-                paidRequestRestricted ||
+                (isPaidRequest && !isPaidApplicationEligible) ||
                 (applicationMode === "individual" &&
                   (
                     applicationStatusLoading ||
@@ -1401,8 +1356,6 @@ export default function PerformerRequestDetailPage() {
                   )) ||
                 (applicationMode === "band" &&
                   (
-                    applicationStatusLoading ||
-                    applicationStatusError ||
                     bandsLoading ||
                     Boolean(bandLoadError) ||
                     !selectedBandId ||
@@ -1421,35 +1374,33 @@ export default function PerformerRequestDetailPage() {
             >
               {applying
                 ? "応募中..."
-                : paidRequestLevelUnknown
-                  ? "演奏者レベルを確認中..."
-                  : paidRequestRestricted
-                    ? "この案件は応募対象外です"
-                    : applicationMode === "band"
-                      ? bandsLoading
-                        ? "バンド一覧を確認中..."
-                        : bandLoadError
-                          ? "バンド一覧を取得できません"
-                          : !selectedBandId
-                            ? "バンドを選択してください"
-                            : applicationStatusLoading || bandApplicationStatusLoading
-                              ? "応募状態を確認中..."
-                              : applicationStatusError || bandApplicationStatusError
-                                ? "応募状態を確認できません"
-                                : bandApplicationStatus === "pending"
-                                  ? "応募済み（審査中）"
-                                  : bandApplicationStatus === "accepted"
-                                    ? "採用済み"
-                                    : "🎸 選択したバンドで応募する"
-                      : applicationStatusLoading
-                        ? "応募状態を確認中..."
-                        : applicationStatusError
-                          ? "応募状態を確認できません"
-                          : personalApplicationStatus === "pending"
-                            ? "応募済み（審査中）"
-                            : personalApplicationStatus === "accepted"
-                              ? "採用済み"
-                              : "この案件に応募する"}
+                : isPaidRequest && !isPaidApplicationEligible
+                  ? "謝礼あり案件の応募資格がありません"
+                  : applicationMode === "band"
+                  ? bandsLoading
+                    ? "バンド一覧を確認中..."
+                    : bandLoadError
+                      ? "バンド一覧を取得できません"
+                      : !selectedBandId
+                        ? "バンドを選択してください"
+                        : bandApplicationStatusLoading
+                          ? "応募状態を確認中..."
+                          : bandApplicationStatusError
+                            ? "応募状態を確認できません"
+                            : bandApplicationStatus === "pending"
+                              ? "応募済み（審査中）"
+                              : bandApplicationStatus === "accepted"
+                                ? "採用済み"
+                                : "🎸 選択したバンドで応募する"
+                  : applicationStatusLoading
+                    ? "応募状態を確認中..."
+                    : applicationStatusError
+                      ? "応募状態を確認できません"
+                      : personalApplicationStatus === "pending"
+                        ? "応募済み（審査中）"
+                        : personalApplicationStatus === "accepted"
+                          ? "採用済み"
+                          : "この案件に応募する"}
             </button>
 
             <p className="mt-3 text-center text-xs leading-5 text-gray-400">

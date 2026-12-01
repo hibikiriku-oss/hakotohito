@@ -172,11 +172,11 @@ export default function PerformerBandsPage() {
       return null;
     }
 
-    const token = liff.getIDToken();
+    const token = liff.getAccessToken();
 
     if (!token) {
       throw new Error(
-        "LINEの認証情報を取得できませんでした。LINEアプリから開き直してください"
+        "LINEアクセストークンを取得できませんでした。LINEアプリから開き直してください"
       );
     }
 

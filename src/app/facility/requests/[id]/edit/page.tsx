@@ -83,6 +83,7 @@ export default function FacilityRequestEditPage() {
   const isParticipationType =
     !!request && PARTICIPATION_TYPES.includes(request.request_type);
   const isRental = request?.request_type === "rental";
+  const isSession = request?.request_type === "session";
 
   useEffect(() => {
     if (requestId) {
@@ -207,10 +208,13 @@ export default function FacilityRequestEditPage() {
           )
         : [];
 
+      const eligibleSavedLevels = Number(loadedRequest.reward ?? 0) > 0
+        ? savedTargetLevels.filter((level) => level !== "beginner")
+        : savedTargetLevels;
       setTargetLevels(
-        savedTargetLevels.length > 0
-          ? Array.from(new Set(savedTargetLevels))
-          : validTargetLevels
+        eligibleSavedLevels.length > 0
+          ? Array.from(new Set(eligibleSavedLevels))
+          : validTargetLevels.filter((level) => Number(loadedRequest.reward ?? 0) <= 0 || level !== "beginner")
       );
     } catch (err) {
       console.error(err);
@@ -254,8 +258,14 @@ export default function FacilityRequestEditPage() {
       return;
     }
 
-    if (targetLevels.length === 0) {
+    if (!isRental && targetLevels.length === 0) {
       setError("募集対象ランクを1つ以上選択してください");
+      return;
+    }
+
+    const rewardAmount = isRental || isSession || reward.trim() === "" ? null : Number(reward);
+    if (rewardAmount !== null && rewardAmount > 0 && targetLevels.includes("beginner")) {
+      setError("謝礼ありの案件では、募集対象に初心者を設定できません。アマチュア・プロから選択してください。");
       return;
     }
 
@@ -279,8 +289,8 @@ export default function FacilityRequestEditPage() {
       return;
     }
 
-    if (applicationDeadline >= performanceDate) {
-      setError("募集期限は開催日の前日までに設定してください");
+    if (isSession ? applicationDeadline > performanceDate : applicationDeadline >= performanceDate) {
+      setError(isSession ? "セッションの募集期限は開催日当日までに設定してください" : "募集期限は開催日の前日までに設定してください");
       return;
     }
 
@@ -289,7 +299,7 @@ export default function FacilityRequestEditPage() {
       return;
     }
 
-    if (reward.trim() !== "") {
+    if (!isRental && !isSession && reward.trim() !== "") {
       const rewardNumber = Number(reward);
 
       if (!Number.isInteger(rewardNumber) || rewardNumber < 0) {
@@ -359,13 +369,12 @@ export default function FacilityRequestEditPage() {
             end_time: endTime,
             area: area.trim(),
             venue_address: venueAddress.trim() || null,
-            instruments: convertToArray(instruments),
-            genres: convertToArray(genres),
-            reward:
-              reward.trim() === "" ? null : Number(reward),
+            instruments: isRental ? [] : convertToArray(instruments),
+            genres: isRental ? [] : convertToArray(genres),
+            reward: isRental || isSession || reward.trim() === "" ? null : Number(reward),
             participation_fee: participationFeeNumber,
             rental_fee: rentalFeeNumber,
-            target_levels: targetLevels,
+            target_levels: isRental ? ["beginner", "amateur", "pro"] : targetLevels,
           }),
         }
       );
@@ -500,7 +509,19 @@ export default function FacilityRequestEditPage() {
                 type="date"
                 value={performanceDate}
                 min={getJapanToday()}
-                onChange={(e) => setPerformanceDate(e.target.value)}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setPerformanceDate(nextDate);
+                  if (nextDate && applicationDeadline > nextDate) {
+                    if (isSession) {
+                      setApplicationDeadline(nextDate);
+                    } else {
+                      const previous = new Date(`${nextDate}T00:00:00Z`);
+                      previous.setUTCDate(previous.getUTCDate() - 1);
+                      setApplicationDeadline(previous.toISOString().slice(0, 10));
+                    }
+                  }
+                }}
                 className={inputClass}
               />
             </div>
@@ -515,13 +536,13 @@ export default function FacilityRequestEditPage() {
                 min={getJapanToday()}
                 max={
                   performanceDate
-                    ? (() => {
-                        const d = new Date(
-                          `${performanceDate}T00:00:00Z`
-                        );
-                        d.setUTCDate(d.getUTCDate() - 1);
-                        return d.toISOString().slice(0, 10);
-                      })()
+                    ? isSession
+                      ? performanceDate
+                      : (() => {
+                          const d = new Date(`${performanceDate}T00:00:00Z`);
+                          d.setUTCDate(d.getUTCDate() - 1);
+                          return d.toISOString().slice(0, 10);
+                        })()
                     : undefined
                 }
                 onChange={(e) =>
@@ -534,7 +555,7 @@ export default function FacilityRequestEditPage() {
                 {formatDate(request.application_deadline) || "未設定"}
               </p>
               <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                今日以降、開催日の前日までを指定してください。
+                今日以降、セッションは開催日当日まで、それ以外は開催日の前日までを指定してください。
                 募集期限を過ぎると演奏者は応募できなくなります。
               </p>
             </div>
@@ -603,7 +624,7 @@ export default function FacilityRequestEditPage() {
             </div>
           </section>
 
-          <section className="bg-white border border-gray-200 rounded-2xl p-5">
+          {!isRental && <section className="bg-white border border-gray-200 rounded-2xl p-5">
             <h2 className="font-bold text-gray-900">
               希望する演奏
             </h2>
@@ -642,9 +663,9 @@ export default function FacilityRequestEditPage() {
                 複数ある場合は「,」で区切ってください。
               </p>
             </div>
-          </section>
+          </section>}
 
-          <section className="bg-white border border-gray-200 rounded-2xl p-5">
+          {!isRental && <section className="bg-white border border-gray-200 rounded-2xl p-5">
             <h2 className="font-bold text-gray-900">
               募集対象ランク
             </h2>
@@ -659,11 +680,12 @@ export default function FacilityRequestEditPage() {
               ].map((level) => (
                 <label
                   key={level.value}
-                  className="flex items-center gap-3 rounded-xl border border-gray-200 p-3"
+                  className={`flex items-center gap-3 rounded-xl border border-gray-200 p-3 ${level.value === "beginner" && reward.trim() !== "" && Number(reward) > 0 ? "opacity-50" : ""}`}
                 >
                   <input
                     type="checkbox"
                     checked={targetLevels.includes(level.value)}
+                    disabled={level.value === "beginner" && reward.trim() !== "" && Number(reward) > 0}
                     onChange={(event) => {
                       setTargetLevels((current) =>
                         event.target.checked
@@ -679,9 +701,9 @@ export default function FacilityRequestEditPage() {
                 </label>
               ))}
             </div>
-          </section>
+          </section>}
 
-          {request.request_type !== "rental" && (
+          {request.request_type !== "rental" && request.request_type !== "session" && (
             <section className="bg-white border border-gray-200 rounded-2xl p-5">
               <h2 className="font-bold text-gray-900 mb-5">
                 演奏者への謝礼
@@ -692,7 +714,13 @@ export default function FacilityRequestEditPage() {
                   min="0"
                   step="1"
                   value={reward}
-                  onChange={(e) => setReward(e.target.value)}
+                  onChange={(e) => {
+                    const nextReward = e.target.value;
+                    setReward(nextReward);
+                    if (nextReward.trim() !== "" && Number(nextReward) > 0) {
+                      setTargetLevels((current) => current.filter((level) => level !== "beginner"));
+                    }
+                  }}
                   placeholder="例：5000"
                   className={inputClass}
                 />

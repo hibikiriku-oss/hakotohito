@@ -123,11 +123,11 @@ export default function PerformerFavoritesPage() {
           return;
         }
 
-        const idToken = liff.getIDToken();
+        const accessToken = liff.getAccessToken();
 
-        if (!idToken) {
+        if (!accessToken) {
           throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
+            "LINEアクセストークンを取得できません。再ログインしてください。"
           );
         }
 
@@ -135,7 +135,7 @@ export default function PerformerFavoritesPage() {
           "/api/favorites",
           {
             headers: {
-              Authorization: `Bearer ${idToken}`,
+              Authorization: `Bearer ${accessToken}`,
             },
           }
         );
@@ -267,9 +267,9 @@ export default function PerformerFavoritesPage() {
         return;
       }
 
-      const idToken = liff.getIDToken();
+      const accessToken = liff.getAccessToken();
 
-      if (!idToken) {
+      if (!accessToken) {
         throw new Error(
           "LINEの本人確認情報を取得できません。再ログインしてください。"
         );
@@ -281,7 +281,7 @@ export default function PerformerFavoritesPage() {
           method: "DELETE",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${idToken}`,
+            Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({
             targetFacilityId:

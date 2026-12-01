@@ -128,6 +128,8 @@ export async function POST(
       cancelledMatches?: number;
       cancelledMatchIds?: string[];
       refundAmount?: number;
+      refundPendingAmount?: number;
+      refundPending?: boolean;
       initialFeeRefund?: number;
       directInviteRefund?: number;
       balanceAfter?: number | null;
@@ -156,11 +158,16 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      message: "イベント全体をキャンセルし、対象の返金処理を行いました。",
+      message:
+        (result.refundPendingAmount ?? 0) > 0
+          ? `イベント全体をキャンセルしました。${(result.refundAmount ?? 0) > 0 ? ` ${result.refundAmount}コインを返金しました。` : ""}${result.refundPendingAmount}コインの返金は残高上限等により保留中です。`
+          : "イベント全体をキャンセルし、対象の返金処理を行いました。",
       requestId,
       status: "closed",
       cancelledMatches: result.cancelledMatches ?? 0,
       refundAmount: result.refundAmount ?? 0,
+      refundPendingAmount: result.refundPendingAmount ?? 0,
+      refundPending: result.refundPending ?? false,
       initialFeeRefund: result.initialFeeRefund ?? 0,
       directInviteRefund: result.directInviteRefund ?? 0,
       balanceAfter: result.balanceAfter ?? null,

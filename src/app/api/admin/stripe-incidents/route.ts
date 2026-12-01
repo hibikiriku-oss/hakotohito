@@ -36,9 +36,10 @@ export async function GET(request: NextRequest) {
 
     let query = dbAdmin().from("stripe_payment_incidents").select(`
       id, payment_order_id, incident_type, stripe_payment_intent_id,
-      amount_jpy, currency, details, resolution_status, created_at,
+      amount_jpy, currency, details, resolution_status, financial_status,
+      financial_reconciled_at, financial_reconciled_by_line_user_id, created_at,
       resolved_at, resolved_by_line_user_id,
-      payment_orders!inner ( id, payer_user_id, status, coin_amount, amount_jpy, created_at ),
+      payment_orders!inner ( id, payer_user_id, status, coin_amount, amount_jpy, created_at, stripe_refund_amount_jpy, stripe_payment_intent_id, stripe_dispute_id, stripe_dispute_status, stripe_disputed_amount_jpy, stripe_dispute_funds_state ),
       stripe_payment_incident_actions ( id, admin_line_user_id, action_type, note, created_at )
     `, { count: "exact" }).order("created_at", { ascending: false }).range(from, to)
       .order("created_at", { referencedTable: "stripe_payment_incident_actions", ascending: true });

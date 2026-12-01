@@ -54,8 +54,7 @@ const REQUEST_TYPE_OPTIONS: {
 }[] = [
   { value: "all", label: "すべて" },
   { value: "performance", label: "演奏案件" },
-  { value: "live", label: "ライブ" },
-  { value: "festival", label: "フェス" },
+  { value: "live", label: "ライブ・フェス" },
   { value: "session", label: "セッション" },
   { value: "rental", label: "レンタル" },
 ];
@@ -83,8 +82,9 @@ const SORT_OPTIONS: {
 ];
 
 function getRequestTypeLabel(requestType: RequestType | null) {
+  const normalizedType = requestType === "festival" ? "live" : requestType;
   const option = REQUEST_TYPE_OPTIONS.find(
-    (item) => item.value === requestType
+    (item) => item.value === normalizedType
   );
 
   return option && option.value !== "all"
@@ -307,7 +307,8 @@ export default function FacilityRequestsPage() {
 
       const matchesRequestType =
         requestTypeFilter === "all" ||
-        request.request_type === requestTypeFilter;
+        (request.request_type === requestTypeFilter ||
+          (requestTypeFilter === "live" && request.request_type === "festival"));
 
       const effectiveStatus = getEffectiveStatus(request);
 

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import liff from "@line/liff";
-import { instrumentOptions, genreOptions } from "@/lib/music-options";
 
 type User = {
   id: string;
@@ -148,20 +147,37 @@ export default function FacilityPerformersPage() {
     new Set(performers.flatMap(getPerformerAreas))
   ).sort((a, b) => a.localeCompare(b, "ja"));
 
-  // 共通選択肢に加え、既存プロフィールに保存されている旧選択肢も検索可能にする
-  const instruments = Array.from(
-    new Set([
-      ...instrumentOptions,
-      ...performers.flatMap((performer) => performer.instruments || []).filter(Boolean),
-    ])
-  );
+  const instruments = [
+    "ピアノ",
+    "ギター",
+    "ベース",
+    "ウクレレ",
+    "ドラム",
+    "バイオリン",
+    "ビオラ",
+    "チェロ",
+    "フルート",
+    "クラリネット",
+    "サックス",
+    "トランペット",
+    "トロンボーン",
+    "箏",
+    "和太鼓",
+    "声楽・歌",
+  ];
 
-  const genres = Array.from(
-    new Set([
-      ...genreOptions,
-      ...performers.flatMap((performer) => performer.genres || []).filter(Boolean),
-    ])
-  );
+  const genres = [
+    "クラシック",
+    "ポップス",
+    "ジャズ",
+    "ロック",
+    "演歌・歌謡曲",
+    "童謡・唱歌",
+    "アニメ・ゲーム音楽",
+    "映画音楽",
+    "邦楽",
+    "民謡",
+  ];
 
   const filteredPerformers = performers.filter((performer) => {
     const normalizedKeyword = keyword.trim().toLowerCase();
@@ -612,9 +628,6 @@ export default function FacilityPerformersPage() {
                     </option>
                   ))}
                 </select>
-                <p className="mt-2 text-xs text-gray-500">
-                  ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
-                </p>
               </div>
 
               <div>
