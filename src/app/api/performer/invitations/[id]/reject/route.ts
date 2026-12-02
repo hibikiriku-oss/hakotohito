@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
@@ -10,6 +11,13 @@ const supabase = createClient(
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type RejectInvitationResult = {
+  success: boolean;
+  error_message?: string | null;
+  balance_after?: number | null;
+  was_refunded?: boolean;
+};
 
 export async function POST(
   request: NextRequest,
@@ -141,7 +149,7 @@ export async function POST(
       );
     }
 
-    // 辞退と施設への手数料返金をDB関数で実行
+    // 辞退・返金・施設向けOutbox登録をDB関数で実行
     const { data: refundResult, error: refundError } =
       await supabase.rpc(
         "reject_direct_invitation_with_notification_outbox",
@@ -161,38 +169,46 @@ export async function POST(
       );
     }
 
-    const result = Array.isArray(refundResult)
-      ? refundResult[0]
-      : refundResult;
+    const result = (
+      Array.isArray(refundResult)
+        ? refundResult[0]
+        : refundResult
+    ) as RejectInvitationResult | null;
 
     if (!result?.success) {
       return NextResponse.json(
         {
-          error: result?.error_message || "依頼を辞退できませんでした",
+          error:
+            result?.error_message ||
+            "依頼を辞退できませんでした",
         },
         { status: 409 }
       );
     }
 
-    // 旧方式で実際に返金された履歴がある場合だけ、返金済みと案内する。
-    const { data: refundTransaction } = await supabase
-      .from("coin_transactions")
-      .select("id")
-      .eq("idempotency_key", `direct_invite_refund:${application.id}`)
-      .maybeSingle();
-    const wasRefunded = Boolean(refundTransaction?.id);
-    const facilityNoticeText = wasRefunded
-      ? "演奏者が今回の依頼を辞退しました。旧方式で徴収されていた直接依頼手数料は返金されました。"
-      : "演奏者が今回の依頼を辞退しました。今回の依頼ではマッチング成立前の手数料徴収はありません。";
+    // 返金判定はDB関数の確定結果を使用する
+    const wasRefunded = result.was_refunded === true;
 
-    // 辞退・返金と通知Outbox登録はapplications更新トリガーで同一transaction内に確定済み。
-    const notificationDelivery = await drainLineNotificationOutbox(supabase, 20);
-    const notificationSent = notificationDelivery.sent > 0;
+    // Outbox登録はDB側で完了済み。ここでは配信のみ実行
+    let notificationSent = false;
+
+    try {
+      const notificationDelivery =
+        await drainLineNotificationOutbox(supabase, 20);
+
+      notificationSent = notificationDelivery.sent > 0;
+    } catch (deliveryError) {
+      // 辞退・返金は確定済み。通知配信失敗で処理全体を失敗扱いにしない
+      console.error(
+        "依頼辞退通知の配信エラー:",
+        deliveryError
+      );
+    }
 
     return NextResponse.json({
       success: true,
       message: wasRefunded
-        ? "依頼を辞退しました。旧方式で徴収されていた直接依頼手数料を施設に返金しました。"
+        ? "依頼を辞退しました。徴収されていた直接依頼手数料を施設に返金しました。"
         : "依頼を辞退しました。マッチング成立前の手数料徴収はありません。",
       application: {
         ...application,
