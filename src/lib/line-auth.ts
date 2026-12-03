@@ -52,11 +52,30 @@ export async function verifyLineIdToken(
       cache: "no-store",
     });
 
-    if (!response.ok) {
-      console.error("LINE IDトークン検証失敗", { status: response.status });
+if (!response.ok) {
+  const errorBody = await response.json().catch(() => null);
 
-      return null;
-    }
+  const errorInfo =
+    errorBody && typeof errorBody === "object"
+      ? {
+          error:
+            typeof errorBody.error === "string"
+              ? errorBody.error.slice(0, 100)
+              : undefined,
+          errorDescription:
+            typeof errorBody.error_description === "string"
+              ? errorBody.error_description.slice(0, 200)
+              : undefined,
+        }
+      : {};
+
+  console.error("LINE IDトークン検証失敗", {
+    status: response.status,
+    ...errorInfo,
+  });
+
+  return null;
+}
 
     const result =
       (await response.json()) as LineVerifyResponse;
