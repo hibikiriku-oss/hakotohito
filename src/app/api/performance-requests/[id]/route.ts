@@ -94,15 +94,33 @@ export async function GET(
     let query = supabase
       .from("performance_requests")
       .select(`
-        *,
-        facilities!inner (
-          id,
-          name,
-          facility_type,
-          description,
-          users!inner(id)
-        )
-      `)
+  id,
+  title,
+  description,
+  performance_date,
+  application_deadline,
+  start_time,
+  end_time,
+  area,
+  venue_address,
+  instruments,
+  genres,
+  reward,
+  request_type,
+  max_participants,
+  participation_fee,
+  rental_fee,
+  target_levels,
+  status,
+  created_at,
+  facilities!inner (
+    id,
+    name,
+    facility_type,
+    description,
+    users!inner(id)
+  )
+`)
       .eq("facilities.users.account_status", "active")
       .eq("id", id);
 

@@ -640,7 +640,7 @@ export default function FacilityRequestEditPage() {
                 開催場所の住所（任意）
               </label>
               <p className="text-xs text-amber-700 leading-relaxed mb-3">
-                入力した住所は、アプリ内のログイン済み演奏者に公開されます。施設登録住所は自動では公開されません。公開してよい開催場所の住所だけを入力してください。
+  入力した住所は、募集中の案件を閲覧できる有効な演奏者全員に公開されます。施設登録住所は自動では公開されません。「施設登録住所を開催場所に使用」を押すと、その住所も公開対象になります。公開して問題のない住所だけを入力してください。
               </p>
               {registeredFacilityAddress && (
                 <button
