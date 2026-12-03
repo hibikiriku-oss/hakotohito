@@ -103,12 +103,7 @@ export async function POST(
         performers (
           id,
           name,
-          user_id,
-          users (
-            id,
-            line_user_id,
-            display_name
-          )
+          user_id
         )
       `)
       .eq("id", matchId)
@@ -184,14 +179,6 @@ export async function POST(
         { status: 404 }
       );
     }
-
-    const performerUser = performer.users
-      ? Array.isArray(performer.users)
-        ? performer.users[0]
-        : performer.users
-      : null;
-
-    const performerLineUserId = performerUser?.line_user_id;
 
     const { data: cancelResult, error: cancelError } =
       await supabase.rpc(
