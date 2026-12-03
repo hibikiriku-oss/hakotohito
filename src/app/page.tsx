@@ -58,6 +58,12 @@ export default function Home() {
         });
 
         const idToken = liff.getIDToken();
+const decodedToken = liff.getDecodedIDToken();
+
+console.log("LINE ID token audience check", {
+  hasIdToken: Boolean(idToken),
+  tokenAudience: decodedToken?.aud ?? null,
+});
 
         if (!idToken) {
           throw new Error(
