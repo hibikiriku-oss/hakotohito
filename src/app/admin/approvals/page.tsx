@@ -45,9 +45,39 @@ export default function AdminApprovalsPage() {
         if (!liffId) throw new Error("NEXT_PUBLIC_LIFF_ID が設定されていません。");
         await liff.init({ liffId, withLoginOnExternalBrowser: true });
         if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
-        const idToken = liff.getIDToken();
-        if (!idToken) throw new Error("LINEの本人確認情報を取得できません。");
-        if (!active) return;
+const idToken = liff.getIDToken();
+if (!idToken) throw new Error("LINEの本人確認情報を取得できません。");
+
+// IDトークンの発行時刻・有効期限を確認（トークン本体は出力しない）
+try {
+  const payloadPart = idToken.split(".")[1];
+  const normalized = payloadPart.replace(/-/g, "+").replace(/_/g, "/");
+  const payload = JSON.parse(atob(normalized)) as {
+    iat?: number;
+    exp?: number;
+    aud?: string;
+  };
+
+  const now = Math.floor(Date.now() / 1000);
+
+  console.log("LINE ID token expiration diagnostic", {
+    hasIat: typeof payload.iat === "number",
+    hasExp: typeof payload.exp === "number",
+    iat: payload.iat ?? null,
+    exp: payload.exp ?? null,
+    now,
+    expired:
+      typeof payload.exp === "number" ? payload.exp <= now : null,
+    remainingSeconds:
+      typeof payload.exp === "number" ? payload.exp - now : null,
+    audienceMatches:
+      payload.aud === process.env.NEXT_PUBLIC_LINE_LOGIN_CHANNEL_ID,
+  });
+} catch {
+  console.error("LINE ID token diagnostic: payload decode failed");
+}
+
+if (!active) return;
         setToken(idToken);
         await load(idToken);
       } catch (e) {
@@ -120,3 +150,4 @@ export default function AdminApprovalsPage() {
     </main>
   );
 }
+
