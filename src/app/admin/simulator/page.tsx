@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -45,10 +46,25 @@ export default function AdminSimulatorPage() {
 
     async function authenticate() {
       try {
+        // Preview専用の画面確認モード。
+        // Productionではこの条件は成立しない。
+        if (
+          process.env.NEXT_PUBLIC_ADMIN_SIMULATOR_PREVIEW === "true" &&
+          process.env.VERCEL_ENV === "preview"
+        ) {
+          if (!cancelled) setAuthorized(true);
+          return;
+        }
+
+        // Productionおよび通常環境ではLINE認証を必須とする。
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-        if (!liffId) throw new Error("LIFF IDが設定されていません");
+        if (!liffId) {
+          throw new Error("LIFF IDが設定されていません");
+        }
 
         await liff.init({ liffId });
+
+        if (cancelled) return;
 
         if (!liff.isLoggedIn()) {
           liff.login({
@@ -58,7 +74,9 @@ export default function AdminSimulatorPage() {
         }
 
         const idToken = liff.getIDToken();
-        if (!idToken) throw new Error("LINE本人確認情報を取得できません");
+        if (!idToken) {
+          throw new Error("LINE本人確認情報を取得できません");
+        }
 
         const response = await fetch("/api/admin/simulator", {
           headers: { Authorization: `Bearer ${idToken}` },
@@ -104,7 +122,9 @@ export default function AdminSimulatorPage() {
 
     const firstRegistration = current.registrationCount === 0;
     const coins = firstRegistration
-      ? userType === "performer" ? 100 : 300
+      ? userType === "performer"
+        ? 100
+        : 300
       : 0;
 
     updateAccount(
