@@ -36,17 +36,40 @@ export default function Home() {
           throw new Error("NEXT_PUBLIC_LIFF_ID が設定されていません。");
         }
 
+        // LIFFを初期化
         await liff.init({ liffId });
 
         if (cancelled) return;
 
-        if (!liff.isInClient() && !liff.isLoggedIn()) {
+        // LINEログイン状態を確認。
+        // 外部ブラウザ・LINEアプリ内の両方で未ログインならログインする。
+        if (!liff.isLoggedIn()) {
           liff.login({
-            redirectUri: `${window.location.origin}${window.location.pathname}`,
+            redirectUri: window.location.href,
           });
           return;
         }
 
+        // 本人確認用IDトークンを先に取得
+        const idToken = liff.getIDToken();
+
+        if (!idToken) {
+          throw new Error(
+            "LINEの本人確認情報を取得できませんでした。LINEに再ログインしてください。"
+          );
+        }
+
+        // トークンのaudienceを診断（トークン本体は出力しない）
+        const decodedToken = liff.getDecodedIDToken();
+
+        console.log("LINE ID token audience check", {
+          hasIdToken: Boolean(idToken),
+          tokenAudience: decodedToken?.aud ?? null,
+        });
+
+        if (cancelled) return;
+
+        // LINEプロフィール取得
         const lineProfile = await liff.getProfile();
 
         if (cancelled) return;
@@ -56,20 +79,6 @@ export default function Home() {
           displayName: lineProfile.displayName,
           pictureUrl: lineProfile.pictureUrl,
         });
-
-        const idToken = liff.getIDToken();
-const decodedToken = liff.getDecodedIDToken();
-
-console.log("LINE ID token audience check", {
-  hasIdToken: Boolean(idToken),
-  tokenAudience: decodedToken?.aud ?? null,
-});
-
-        if (!idToken) {
-          throw new Error(
-            "LINEの本人確認情報を取得できませんでした。再ログインしてください。"
-          );
-        }
 
         // 登録済みの有効アカウントを確認
         const response = await fetch("/api/users", {
@@ -92,8 +101,6 @@ console.log("LINE ID token audience check", {
           }
 
           if (user.user_type === "performer") {
-            // アカウント承認済みでもプロフィール登録前の場合があるため、
-            // 演奏者登録ページ側でプロフィールの有無を確認して遷移する。
             window.location.replace("/performer");
             return;
           }
@@ -145,7 +152,6 @@ console.log("LINE ID token audience check", {
     setRegistering(true);
 
     try {
-
       const idToken = liff.getIDToken();
 
       if (!idToken) {
@@ -182,18 +188,22 @@ console.log("LINE ID token audience check", {
       }
 
       const registeredUser = data.user as RegisteredUser;
+
       if (registeredUser?.account_status === "pending_approval") {
         window.location.replace("/lobby");
         return;
       }
+
       if (registeredUser?.user_type === "performer") {
         window.location.replace("/performer/home");
         return;
       }
+
       if (registeredUser?.user_type === "facility") {
         window.location.replace("/facility/home");
         return;
       }
+
       alert("登録情報を確認できませんでした。");
     } catch (err) {
       console.error("ユーザー登録エラー:", err);
@@ -285,6 +295,7 @@ console.log("LINE ID token audience check", {
             登録しています…
           </p>
         )}
+
         <LegalFooter />
       </div>
     </main>
