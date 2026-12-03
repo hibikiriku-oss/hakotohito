@@ -6,9 +6,8 @@ type OutboxRow = {
   recipient_line_user_id: string;
   messages: unknown;
   attempt_count: number;
-  // Optional during the expand/contract rollout: the pre-hardening claim RPC
-  // does not return a lease token. Deploy this bridge before migration 004.
-  lease_token?: string | null;
+  // Required by the current fenced Outbox RPCs.
+  lease_token: string;
 };
 
 export type OutboxDrainOptions = {
@@ -52,9 +51,8 @@ export async function drainLineNotificationOutbox(
     if (batchRows.length === 0) break;
 
     await Promise.all(batchRows.map(async (row) => {
-      const hasLeaseTokenField = Object.prototype.hasOwnProperty.call(row, "lease_token");
       const leaseToken = row.lease_token;
-      if (hasLeaseTokenField && (typeof leaseToken !== "string" || !leaseToken)) {
+      if (typeof leaseToken !== "string" || !leaseToken) {
         failedToRecord += 1;
         console.error("LINE通知Outbox lease token欠落:", "INVALID_LEASE_TOKEN");
         return;
@@ -72,12 +70,10 @@ export async function drainLineNotificationOutbox(
       }
 
       if (result.success) {
-        const { data, error } = leaseToken
-          ? await supabase.rpc("complete_line_notification_outbox", {
-              p_id: row.id,
-              p_lease_token: leaseToken,
-            })
-          : await supabase.rpc("complete_line_notification_outbox", { p_id: row.id });
+        const { data, error } = await supabase.rpc("complete_line_notification_outbox", {
+          p_id: row.id,
+          p_lease_token: leaseToken,
+        });
         if (error || data !== true) {
           failedToRecord += 1;
           console.error("LINE通知Outbox完了記録エラー:", error?.code ?? "STALE_LEASE");
@@ -85,16 +81,11 @@ export async function drainLineNotificationOutbox(
           sent += 1;
         }
       } else {
-        const { data, error } = leaseToken
-          ? await supabase.rpc("retry_line_notification_outbox", {
-              p_id: row.id,
-              p_lease_token: leaseToken,
-              p_error: result.error ?? "LINE_PUSH_FAILED",
-            })
-          : await supabase.rpc("retry_line_notification_outbox", {
-              p_id: row.id,
-              p_error: result.error ?? "LINE_PUSH_FAILED",
-            });
+        const { data, error } = await supabase.rpc("retry_line_notification_outbox", {
+          p_id: row.id,
+          p_lease_token: leaseToken,
+          p_error: result.error ?? "LINE_PUSH_FAILED",
+        });
         if (error || data !== true) {
           failedToRecord += 1;
           console.error("LINE通知Outbox再送記録エラー:", error?.code ?? "STALE_LEASE");
