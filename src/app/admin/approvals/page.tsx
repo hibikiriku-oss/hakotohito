@@ -13,6 +13,28 @@ type PendingUser = {
   created_at: string;
 };
 
+const REAUTH_KEY = "admin_approvals_liff_reauth";
+
+function getTokenExpiration(idToken: string): {
+  iat?: number;
+  exp?: number;
+} {
+  const payloadPart = idToken.split(".")[1];
+
+  if (!payloadPart) {
+    throw new Error("LINE IDトークンの形式が正しくありません。");
+  }
+
+  const normalized = payloadPart
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+
+  return JSON.parse(atob(normalized)) as {
+    iat?: number;
+    exp?: number;
+  };
+}
+
 export default function AdminApprovalsPage() {
   const [token, setToken] = useState("");
   const [users, setUsers] = useState<PendingUser[]>([]);
@@ -69,6 +91,8 @@ export default function AdminApprovalsPage() {
           withLoginOnExternalBrowser: true,
         });
 
+        if (!active) return;
+
         console.log("LIFF environment diagnostic", {
           isInClient: liff.isInClient(),
           isLoggedIn: liff.isLoggedIn(),
@@ -76,14 +100,9 @@ export default function AdminApprovalsPage() {
         });
 
         if (!liff.isLoggedIn()) {
-          console.log(
-            "LIFF login required: starting login process"
-          );
-
           liff.login({
             redirectUri: window.location.href,
           });
-
           return;
         }
 
@@ -95,47 +114,55 @@ export default function AdminApprovalsPage() {
           );
         }
 
-        // IDトークンの有効期限を診断する。
-        // トークン本体やユーザーIDはログに出力しない。
-        try {
-          const payloadPart = idToken.split(".")[1];
+        const payload = getTokenExpiration(idToken);
+        const now = Math.floor(Date.now() / 1000);
 
-          const normalized = payloadPart
-            .replace(/-/g, "+")
-            .replace(/_/g, "/");
+        const expired =
+          typeof payload.exp !== "number" ||
+          payload.exp <= now;
 
-          const payload = JSON.parse(
-            atob(normalized)
-          ) as {
-            iat?: number;
-            exp?: number;
-          };
+        console.log("LINE ID token expiration diagnostic", {
+          hasIat: typeof payload.iat === "number",
+          hasExp: typeof payload.exp === "number",
+          iat: payload.iat ?? null,
+          exp: payload.exp ?? null,
+          now,
+          expired,
+          remainingSeconds:
+            typeof payload.exp === "number"
+              ? payload.exp - now
+              : null,
+        });
 
-          const now = Math.floor(Date.now() / 1000);
+        if (expired) {
+          if (liff.isInClient()) {
+            throw new Error(
+              "LINE IDトークンの有効期限が切れています。LINEアプリから開き直してください。"
+            );
+          }
+
+          const reauthAttempted =
+            sessionStorage.getItem(REAUTH_KEY) === "1";
+
+          if (reauthAttempted) {
+            throw new Error(
+              "再ログイン後もLINE IDトークンが期限切れです。ログイン状態を確認する必要があります。"
+            );
+          }
+
+          sessionStorage.setItem(REAUTH_KEY, "1");
 
           console.log(
-            "LINE ID token expiration diagnostic",
-            {
-              hasIat: typeof payload.iat === "number",
-              hasExp: typeof payload.exp === "number",
-              iat: payload.iat ?? null,
-              exp: payload.exp ?? null,
-              now,
-              expired:
-                typeof payload.exp === "number"
-                  ? payload.exp <= now
-                  : null,
-              remainingSeconds:
-                typeof payload.exp === "number"
-                  ? payload.exp - now
-                  : null,
-            }
+            "Expired LINE ID token detected. Restarting external browser login."
           );
-        } catch {
-          console.error(
-            "LINE ID token diagnostic: payload decode failed"
-          );
+
+          liff.logout();
+          window.location.reload();
+          return;
         }
+
+        // 新しい有効なトークンを取得できたら再ログイン制御を解除
+        sessionStorage.removeItem(REAUTH_KEY);
 
         if (!active) return;
 
@@ -148,7 +175,6 @@ export default function AdminApprovalsPage() {
               ? e.message
               : "管理者認証に失敗しました。"
           );
-
           setLoading(false);
         }
       }
@@ -198,9 +224,7 @@ export default function AdminApprovalsPage() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          data.error || "承認に失敗しました。"
-        );
+        throw new Error(data.error || "承認に失敗しました。");
       }
 
       setUsers(previous =>
@@ -316,9 +340,9 @@ export default function AdminApprovalsPage() {
 
                     <p className="mt-1 text-xs text-gray-400">
                       登録日時：
-                      {new Date(
-                        user.created_at
-                      ).toLocaleString("ja-JP")}
+                      {new Date(user.created_at).toLocaleString(
+                        "ja-JP"
+                      )}
                     </p>
                   </div>
                 </div>
@@ -341,3 +365,4 @@ export default function AdminApprovalsPage() {
     </main>
   );
 }
+
