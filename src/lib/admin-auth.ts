@@ -1,19 +1,19 @@
 import "server-only";
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { verifyLineIdToken } from "@/lib/line-auth";
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
-);
 
 function privateError(message: string, status: number) {
   return NextResponse.json(
     { error: message },
-    { status, headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        Pragma: "no-cache",
+        Expires: "0",
+      },
+    }
   );
 }
 
@@ -23,14 +23,14 @@ export async function requireAdmin(
   | { authorized: true; userId: string }
   | { authorized: false; response: NextResponse }
 > {
-  const adminLineUserId = process.env.ADMIN_LINE_USER_ID;
+  const adminLineUserId = process.env.ADMIN_LINE_USER_ID?.trim();
 
   if (!adminLineUserId) {
-    console.error("ADMIN_LINE_USER_ID が設定されていません");
+    console.error("ADMIN_LINE_USER_ID is not configured");
 
     return {
       authorized: false,
-      response: privateError("管理者設定がありません", 500),
+      response: privateError("Admin configuration is missing", 500),
     };
   }
 
@@ -41,50 +41,28 @@ export async function requireAdmin(
   if (!idToken) {
     return {
       authorized: false,
-      response: privateError("認証が必要です", 401),
+      response: privateError("Authentication required", 401),
     };
   }
 
   const verified = await verifyLineIdToken(idToken);
 
-  if (!verified) {
+  if (!verified?.userId) {
     return {
       authorized: false,
-      response: privateError("LINEの本人確認に失敗しました", 401),
+      response: privateError("LINE identity verification failed", 401),
     };
   }
 
   if (verified.userId !== adminLineUserId) {
     return {
       authorized: false,
-      response: privateError("管理者権限がありません", 403),
+      response: privateError("Administrator privileges required", 403),
     };
   }
 
-  // LINE IDの一致だけでなく、DB上の管理者アカウントが現在も
-  // activeであることを確認する。退会・停止後のトークン再利用を拒否。
-  const { data: adminUser, error: adminUserError } = await supabase
-    .from("users")
-    .select("id")
-    .eq("line_user_id", verified.userId)
-    .eq("account_status", "active")
-    .maybeSingle();
-
-  if (adminUserError) {
-    console.error("管理者アカウント状態確認エラー:", adminUserError);
-    return {
-      authorized: false,
-      response: privateError("管理者アカウントを確認できません", 500),
-    };
-  }
-
-  if (!adminUser) {
-    return {
-      authorized: false,
-      response: privateError("有効な管理者アカウントがありません", 403),
-    };
-  }
-
+  // Admin authorization depends on ADMIN_LINE_USER_ID.
+  // It does not depend on the ordinary user's account status.
   return {
     authorized: true,
     userId: verified.userId,

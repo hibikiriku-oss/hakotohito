@@ -28,6 +28,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 管理者LINE IDは一般ユーザーの退会対象にしない。
+    const adminLineUserId = process.env.ADMIN_LINE_USER_ID?.trim();
+
+    if (adminLineUserId && verified.userId === adminLineUserId) {
+      return NextResponse.json(
+        { error: "管理者アカウントは退会できません" },
+        { status: 403 }
+      );
+    }
+
     const { data, error } = await supabase.rpc(
       "withdraw_user_account_with_notification_outbox",
       { p_line_user_id: verified.userId }

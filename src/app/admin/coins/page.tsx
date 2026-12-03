@@ -456,12 +456,20 @@ export default function AdminCoinsPage() {
           <p className="mt-2 text-sm text-gray-600">
             コイン付与、問い合わせ、消費コイン設定、お知らせ、異議申し立てを管理できます。
           </p>
-          <a
-            href="/admin/approvals"
-            className="mt-4 inline-flex rounded-xl bg-black px-4 py-3 text-sm font-bold text-white"
-          >
-            新規登録の承認待ちを確認
-          </a>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <a
+              href="/admin/approvals"
+              className="inline-flex rounded-xl bg-black px-4 py-3 text-sm font-bold text-white"
+            >
+              新規登録の承認待ちを確認
+            </a>
+            <a
+              href="/admin/simulator"
+              className="inline-flex rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900"
+            >
+              登録・退会シミュレーター
+            </a>
+          </div>
         </header>
 
         <div
