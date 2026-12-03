@@ -1,0 +1,96 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import liff from "@line/liff";
+import { requireLineIdToken } from "@/lib/require-line-id-token";
+
+type LiveEvent = {
+  id: string; host_performer_id: string; title: string; description: string | null;
+  area: string; venue: string | null; event_date: string; start_time: string; end_time: string | null;
+  capacity: number; application_deadline: string; status: string; participant_count: number;
+  is_mine: boolean; has_joined: boolean; performers: { name: string | null; users?: { display_name: string | null } | null } | null;
+};
+const field = "w-full rounded-xl border border-gray-300 bg-white px-3 py-3 text-gray-900";
+const dateLabel = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+
+export default function LiveEventsPage() {
+  const router = useRouter();
+  const [token, setToken] = useState("");
+  const [events, setEvents] = useState<LiveEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ title: "", description: "", area: "", venue: "", event_date: "", start_time: "19:00", end_time: "", capacity: "5", application_deadline: "" });
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const id = process.env.NEXT_PUBLIC_LIFF_ID;
+        if (!id) throw new Error("LINEログインの設定がありません");
+        await liff.init({ liffId: id, withLoginOnExternalBrowser: true });
+        if (!liff.isLoggedIn()) { liff.login(); return; }
+        const value = requireLineIdToken(liff.getIDToken());
+        if (active) setToken(value);
+      } catch (e) { if (active) { setError(e instanceof Error ? e.message : "認証に失敗しました"); setLoading(false); } }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+    setLoading(true); setError("");
+    try {
+      const response = await fetch("/api/live-events", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "募集一覧を取得できません");
+      setEvents(data.events || []);
+    } catch (e) { setError(e instanceof Error ? e.message : "募集一覧を取得できません"); }
+    finally { setLoading(false); }
+  }, [token]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy("create"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/live-events", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...form, capacity: Number(form.capacity), end_time: form.end_time || null, application_deadline: new Date(form.application_deadline).toISOString() }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "登録できませんでした");
+      setShowForm(false); setForm({ title: "", description: "", area: "", venue: "", event_date: "", start_time: "19:00", end_time: "", capacity: "5", application_deadline: "" });
+      setNotice("ライブ募集を登録しました。"); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "登録できませんでした"); }
+    finally { setBusy(""); }
+  }
+
+  async function act(id: string, action: "join" | "cancel_participation" | "cancel_event") {
+    setBusy(id); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/live-events/${id}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "操作できませんでした");
+      setNotice(action === "join" ? "参加が確定しました。" : action === "cancel_event" ? "募集を中止し、参加者をキャンセルしました。" : "参加をキャンセルしました。");
+      await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "操作できませんでした"); }
+    finally { setBusy(""); }
+  }
+
+  return <main className="mx-auto min-h-screen max-w-3xl px-4 py-6 text-gray-900">
+    <div className="mb-5 flex items-center justify-between gap-3"><div><button onClick={() => router.push("/performer/home")} className="mb-2 text-sm text-blue-700">← ホームへ戻る</button><h1 className="text-2xl font-bold">🎤 ライブ募集</h1><p className="mt-1 text-sm text-gray-600">ライブの参加者を募集し、申込と同時に参加を確定します。</p></div><button onClick={() => setShowForm(!showForm)} className="rounded-xl bg-black px-4 py-3 text-sm font-semibold text-white">{showForm ? "閉じる" : "+ 募集する"}</button></div>
+    {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}{notice && <p className="mb-4 rounded-xl bg-green-50 p-3 text-sm text-green-800">{notice}</p>}
+    {showForm && <form onSubmit={submit} className="mb-6 space-y-3 rounded-2xl border border-gray-200 p-4 shadow-sm"><h2 className="text-lg font-bold">ライブ募集を作成</h2>
+      <label className="block text-sm font-medium">募集タイトル<input required maxLength={100} className={`${field} mt-1`} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="例：週末ジャムセッション" /></label>
+      <label className="block text-sm font-medium">内容<textarea maxLength={3000} rows={3} className={`${field} mt-1`} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label>
+      <label className="block text-sm font-medium">開催エリア<input required maxLength={100} className={`${field} mt-1`} value={form.area} onChange={e => setForm({ ...form, area: e.target.value })} placeholder="例：名古屋市" /></label>
+      <label className="block text-sm font-medium">会場（任意）<input maxLength={200} className={`${field} mt-1`} value={form.venue} onChange={e => setForm({ ...form, venue: e.target.value })} /></label>
+      <div className="grid grid-cols-2 gap-3"><label className="text-sm font-medium">開催日<input required type="date" min={new Date().toLocaleDateString("en-CA")} className={`${field} mt-1`} value={form.event_date} onChange={e => setForm({ ...form, event_date: e.target.value })} /></label><label className="text-sm font-medium">開始時刻<input required type="time" className={`${field} mt-1`} value={form.start_time} onChange={e => setForm({ ...form, start_time: e.target.value })} /></label><label className="text-sm font-medium">終了時刻<input type="time" className={`${field} mt-1`} value={form.end_time} onChange={e => setForm({ ...form, end_time: e.target.value })} /></label><label className="text-sm font-medium">募集定員<input required type="number" min={1} max={500} className={`${field} mt-1`} value={form.capacity} onChange={e => setForm({ ...form, capacity: e.target.value })} /></label></div>
+      <label className="block text-sm font-medium">募集締切<input required type="datetime-local" className={`${field} mt-1`} value={form.application_deadline} onChange={e => setForm({ ...form, application_deadline: e.target.value })} /></label>
+      <p className="text-xs text-gray-500">参加申込は即時確定です。締切前は参加者自身でキャンセルできます。コイン徴収はありません。</p><button disabled={busy === "create"} className="w-full rounded-xl bg-blue-700 px-4 py-3 font-semibold text-white disabled:opacity-50">{busy === "create" ? "登録中…" : "募集を登録する"}</button>
+    </form>}
+    <h2 className="mb-3 text-lg font-bold">募集中のライブ</h2>
+    {loading ? <p className="py-10 text-center text-gray-500">読み込み中…</p> : events.length === 0 ? <p className="rounded-xl bg-gray-50 p-6 text-center text-sm text-gray-600">現在、参加できるライブ募集はありません。</p> : <div className="space-y-3">{events.map(event => <article key={event.id} className="rounded-2xl border border-gray-200 p-4 shadow-sm"><div className="mb-2 flex items-start justify-between gap-3"><h3 className="text-lg font-bold">{event.title}</h3><span className={`shrink-0 rounded-full px-2 py-1 text-xs ${event.status === "open" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-600"}`}>{event.status === "open" ? "募集中" : event.status === "cancelled" ? "中止" : "受付終了"}</span></div><p className="text-sm text-gray-700">{dateLabel(event.event_date)} {event.start_time}{event.end_time ? `〜${event.end_time}` : "〜"}</p><p className="mt-1 text-sm text-gray-700">📍 {event.area}{event.venue ? ` / ${event.venue}` : ""}</p><p className="mt-1 text-sm text-gray-600">主催：{event.performers?.name || event.performers?.users?.display_name || "演奏者"} ・ 参加 {event.participant_count}/{event.capacity}人</p>{event.description && <p className="mt-3 whitespace-pre-wrap text-sm text-gray-700">{event.description}</p>}<p className="mt-2 text-xs text-gray-500">募集締切：{new Date(event.application_deadline).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+      <div className="mt-3 flex flex-wrap gap-2">{!event.is_mine && event.status === "open" && !event.has_joined && <button disabled={busy === event.id} onClick={() => act(event.id, "join")} className="rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white">参加する</button>}{!event.is_mine && event.has_joined && <button disabled={busy === event.id} onClick={() => act(event.id, "cancel_participation")} className="rounded-xl border border-gray-300 px-4 py-2 text-sm">参加をキャンセル</button>}{event.is_mine && ["open", "closed"].includes(event.status) && <button disabled={busy === event.id} onClick={() => { if (window.confirm("募集を中止し、参加確定済みの人も一括キャンセルします。よろしいですか？")) void act(event.id, "cancel_event"); }} className="rounded-xl border border-red-300 px-4 py-2 text-sm text-red-700">募集を中止</button>}{event.is_mine && <span className="self-center text-xs text-gray-500">あなたが主催</span>}</div></article>)}</div>}
+  </main>;
+}

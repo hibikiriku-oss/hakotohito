@@ -57,6 +57,12 @@ const menuConfig: Record<
         description: "施設から届いた出演の招待",
         path: "/performer/invitations",
       },
+      {
+        icon: "🎤",
+        title: "ライブ募集",
+        description: "ライブの参加者を募集・申込する",
+        path: "/performer/live-events",
+      },
     ],
   },
   matches: {
@@ -69,6 +75,12 @@ const menuConfig: Record<
         title: "マッチングを確認する",
         description: "演奏予定・演奏完了・キャンセル済み",
         path: "/performer/matches",
+      },
+      {
+        icon: "🎪",
+        title: "自分のイベント一覧",
+        description: "主催・参加したライブと成立した演奏予定をまとめて確認",
+        path: "/performer/my-events",
       },
     ],
   },
@@ -94,6 +106,12 @@ const menuConfig: Record<
         title: "生徒を募集する",
         description: "レッスン条件を登録して生徒を募集する",
         path: "/performer/lesson/new",
+      },
+      {
+        icon: "🔁",
+        title: "定期レッスンを募集する",
+        description: "曜日と期間を指定して複数回のレッスンをまとめて募集する",
+        path: "/performer/lesson/recurring",
       },
     ],
   },
@@ -489,6 +507,36 @@ export default function PerformerHomePage() {
 
             <button
               type="button"
+              onClick={() => router.push("/performer/my-events")}
+              className="mt-4 w-full rounded-2xl border border-purple-200 bg-purple-50 px-5 py-4 text-left shadow-sm transition active:bg-purple-100"
+            >
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-2xl">🎪</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold text-gray-900">自分のイベント一覧</span>
+                  <span className="mt-1 block text-sm text-gray-600">主催・参加したライブと成立した演奏予定</span>
+                </span>
+                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => router.push("/performer/calendar")}
+              className="mt-3 w-full rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-left shadow-sm transition active:bg-emerald-100"
+            >
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-2xl">📅</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold text-gray-900">予定カレンダー</span>
+                  <span className="mt-1 block text-sm text-gray-600">ライブ・成立した演奏予定を月ごとに確認</span>
+                </span>
+                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
               onClick={() => router.push("/performer/favorites")}
               className="mt-5 w-full rounded-2xl border border-yellow-200 bg-yellow-50 px-5 py-4 text-left shadow-sm transition active:bg-yellow-100"
             >
@@ -517,10 +565,10 @@ export default function PerformerHomePage() {
 
             <button
               type="button"
-              onClick={() => openMenu("other")}
+              onClick={() => router.push("/performer/mypage")}
               className="mt-3 w-full rounded-xl px-4 py-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
             >
-              ⚙️ その他の機能（プロフィール・お問い合わせ） →
+              👤 マイページ（プロフィール・レビュー・コイン・退会） →
             </button>
           </>
         ) : (

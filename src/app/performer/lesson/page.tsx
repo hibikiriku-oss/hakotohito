@@ -284,13 +284,22 @@ export default function LessonListPage() {
             </div>
 
             {LESSON_FEATURE_ENABLED && (
-              <button
-                type="button"
-                onClick={() => router.push("/performer/lesson/new")}
-                className="shrink-0 bg-black text-white rounded-xl px-3 py-3 text-sm font-bold"
-              >
-                ＋ 募集する
-              </button>
+              <div className="flex shrink-0 flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push("/performer/lesson/new")}
+                  className="bg-black text-white rounded-xl px-3 py-3 text-sm font-bold"
+                >
+                  ＋ 単発募集
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push("/performer/lesson/recurring")}
+                  className="border border-gray-300 bg-white text-gray-800 rounded-xl px-3 py-2 text-xs font-semibold"
+                >
+                  🔁 定期募集
+                </button>
+              </div>
             )}
           </div>
         </header>

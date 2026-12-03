@@ -399,11 +399,11 @@ export default function FacilityHomePage() {
               </p>
             </button>
 
-            {/* 施設プロフィール編集 */}
+            {/* マイページ */}
             <button
               type="button"
               onClick={() =>
-                router.push("/facility/profile/edit")
+                router.push("/facility/mypage")
               }
               className="bg-white border border-gray-200 rounded-2xl p-4 text-left shadow-sm active:scale-[0.99] transition"
             >
@@ -412,11 +412,11 @@ export default function FacilityHomePage() {
               </div>
 
               <div className="font-bold text-gray-900 mt-3">
-                施設プロフィール編集
+                マイページ
               </div>
 
               <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                施設情報やアイコンを変更
+                プロフィール・コイン・お問い合わせ・退会手続き
               </p>
             </button>
           </div>

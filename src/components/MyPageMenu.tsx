@@ -1,0 +1,179 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import liff from "@line/liff";
+
+type AccountRole = "performer" | "facility";
+
+type Props = {
+  role: AccountRole;
+};
+
+type MenuLink = {
+  icon: string;
+  title: string;
+  description: string;
+  href: string;
+};
+
+const menuLinks: Record<AccountRole, MenuLink[]> = {
+  performer: [
+    {
+      icon: "👤",
+      title: "演奏者プロフィール",
+      description: "名前・活動エリア・楽器・ジャンルなどを編集",
+      href: "/performer/profile/edit",
+    },
+    {
+      icon: "⭐",
+      title: "レビュー",
+      description: "受け取った評価・レビューを確認",
+      href: "/performer/profile/reviews",
+    },
+    {
+      icon: "🪙",
+      title: "コイン履歴・購入",
+      description: "残高とコインの取引履歴を確認",
+      href: "/coins/history",
+    },
+    {
+      icon: "💬",
+      title: "お問い合わせ",
+      description: "質問や不具合を連絡",
+      href: "/inquiry",
+    },
+  ],
+  facility: [
+    {
+      icon: "🏢",
+      title: "施設プロフィール",
+      description: "施設名・種類・住所・紹介文などを編集",
+      href: "/facility/profile/edit",
+    },
+    {
+      icon: "🪙",
+      title: "コイン履歴",
+      description: "残高とコインの取引履歴を確認",
+      href: "/coins/history",
+    },
+    {
+      icon: "💬",
+      title: "お問い合わせ",
+      description: "質問や不具合を連絡",
+      href: "/inquiry",
+    },
+  ],
+};
+
+export default function MyPageMenu({ role }: Props) {
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function verifyAccount() {
+      try {
+        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+        if (!liffId) throw new Error("LINEログインの設定がありません");
+
+        await liff.init({ liffId, withLoginOnExternalBrowser: true });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+
+        const idToken = liff.getIDToken();
+        if (!idToken) throw new Error("LINEの本人確認情報を取得できません。再ログインしてください。");
+
+        const response = await fetch("/api/users", {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: "no-store",
+        });
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 401 || response.status === 404) {
+          window.location.replace("/");
+          return;
+        }
+        if (!response.ok || !data.user) {
+          throw new Error(data.error || "アカウント情報を確認できません");
+        }
+        if (data.user.account_status === "pending_approval") {
+          window.location.replace("/lobby");
+          return;
+        }
+        if (data.user.user_type !== role) {
+          window.location.replace(data.user.user_type === "facility" ? "/facility/home" : "/performer/home");
+          return;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "アカウント確認に失敗しました");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    verifyAccount();
+    return () => {
+      cancelled = true;
+    };
+  }, [role]);
+
+  const homePath = role === "performer" ? "/performer/home" : "/facility/home";
+  const heading = role === "performer" ? "マイページ" : "施設マイページ";
+
+  if (loading) {
+    return <main className="min-h-screen bg-gray-50 px-4 py-12 text-center text-sm text-gray-500">アカウントを確認しています...</main>;
+  }
+
+  if (error) {
+    return (
+      <main className="min-h-screen bg-gray-50 px-4 py-12">
+        <div className="mx-auto max-w-md rounded-2xl border border-red-200 bg-white p-5">
+          <p className="font-bold text-gray-900">マイページを開けません</p>
+          <p className="mt-2 text-sm text-red-600">{error}</p>
+          <button type="button" onClick={() => window.location.reload()} className="mt-4 w-full rounded-xl bg-black px-4 py-3 text-sm font-bold text-white">再読み込み</button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-gray-50">
+      <div className="mx-auto min-h-screen max-w-md px-4 py-6">
+        <button type="button" onClick={() => router.push(homePath)} className="mb-5 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700">← ホームへ戻る</button>
+        <header>
+          <p className="text-sm font-medium text-gray-500">演奏マッチング</p>
+          <h1 className="mt-1 text-2xl font-bold text-gray-900">{heading}</h1>
+          <p className="mt-2 text-sm leading-6 text-gray-600">プロフィールやアカウントに関する情報を管理できます。</p>
+        </header>
+
+        <section className="mt-6 space-y-3">
+          {menuLinks[role].map((item) => (
+            <button key={item.href} type="button" onClick={() => router.push(item.href)} className="flex w-full items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition active:bg-gray-50">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-xl" aria-hidden="true">{item.icon}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold text-gray-900">{item.title}</span>
+                <span className="mt-1 block text-xs leading-5 text-gray-500">{item.description}</span>
+              </span>
+              <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+            </button>
+          ))}
+        </section>
+
+        <section className="mt-6 rounded-2xl border border-gray-200 bg-white p-4">
+          <p className="font-bold text-gray-900">退会について</p>
+          <p className="mt-1 text-xs leading-5 text-gray-500">退会手続きはプロフィール編集画面の下部から行えます。内容を確認してからお手続きください。</p>
+          <button type="button" onClick={() => router.push(role === "performer" ? "/performer/profile/edit" : "/facility/profile/edit")} className="mt-3 text-sm font-bold text-blue-700 underline underline-offset-2">退会手続きへ</button>
+        </section>
+
+        <p className="mt-10 text-center text-xs text-gray-400">演奏者と施設をつなぐ、演奏マッチング</p>
+      </div>
+    </main>
+  );
+}
