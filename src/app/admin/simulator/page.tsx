@@ -1,4 +1,3 @@
-@'
 "use client";
 
 import { useEffect, useState } from "react";
@@ -395,4 +394,3 @@ export default function AdminSimulatorPage() {
     </main>
   );
 }
-'@ | Set-Content -Path src\app\admin\simulator\page.tsx -Encoding utf8
