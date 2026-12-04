@@ -7,7 +7,7 @@ import liff from "@line/liff";
 import AnnouncementTicker from "@/components/AnnouncementTicker";
 import LegalFooter from "@/components/LegalFooter";
 
-type MenuKey = "home" | "offers" | "matches" | "lesson" | "bands" | "other";
+type MenuKey = "home" | "offers" | "matches" | "lesson" | "other";
 
 type MenuItem = {
   icon: string;
@@ -59,8 +59,8 @@ const menuConfig: Record<
       },
       {
         icon: "🎤",
-        title: "ライブ募集",
-        description: "ライブの参加者を募集・申込する",
+        title: "イベント募集",
+        description: "イベントの参加者を募集・申込する",
         path: "/performer/live-events",
       },
     ],
@@ -75,12 +75,6 @@ const menuConfig: Record<
         title: "マッチングを確認する",
         description: "演奏予定・演奏完了・キャンセル済み",
         path: "/performer/matches",
-      },
-      {
-        icon: "🎪",
-        title: "自分のイベント一覧",
-        description: "主催・参加したライブと成立した演奏予定をまとめて確認",
-        path: "/performer/my-events",
       },
     ],
   },
@@ -115,19 +109,6 @@ const menuConfig: Record<
       },
     ],
   },
-  bands: {
-    icon: "🎸",
-    title: "バンド",
-    description: "バンド・メンバー・チャット・コインを管理します。",
-    items: [
-      {
-        icon: "👥",
-        title: "自分のバンドを管理する",
-        description: "バンド作成・メンバー招待・チャット",
-        path: "/performer/bands",
-      },
-    ],
-  },
   other: {
     icon: "⚙️",
     title: "その他の機能",
@@ -150,7 +131,7 @@ const menuConfig: Record<
 };
 
 const mainMenus: Array<{
-  key: Exclude<MenuKey, "home" | "other">;
+  key: "offers" | "matches";
   icon: string;
   title: string;
   description: string;
@@ -169,13 +150,6 @@ const mainMenus: Array<{
     title: "マッチング",
     description: "演奏予定・進行状況を確認する",
     style: "border-emerald-200 bg-emerald-50 active:bg-emerald-100",
-  },
-  {
-    key: "bands",
-    icon: "🎸",
-    title: "バンド",
-    description: "バンド・メンバー・コインを管理する",
-    style: "border-amber-200 bg-amber-50 active:bg-amber-100",
   },
 ];
 
@@ -222,7 +196,6 @@ export default function PerformerHomePage() {
           Authorization: `Bearer ${accessToken}`,
         };
 
-        // まず有効なユーザーアカウントを確認
         const profileResponse = await fetch("/api/users", {
           headers,
           cache: "no-store",
@@ -260,8 +233,6 @@ export default function PerformerHomePage() {
           throw new Error("アカウント種別を確認できません");
         }
 
-        // アカウントがactiveでもプロフィール未登録のケースを許可しない。
-        // 直接ホームURLを開いた場合も登録フォームへ戻す。
         const performerResponse = await fetch("/api/performers/profile", {
           headers,
           cache: "no-store",
@@ -273,7 +244,9 @@ export default function PerformerHomePage() {
         }
 
         if (!performerResponse.ok) {
-          const performerData = await performerResponse.json().catch(() => ({}));
+          const performerData = await performerResponse
+            .json()
+            .catch(() => ({}));
           throw new Error(
             performerData.error || "演奏者プロフィールを確認できません"
           );
@@ -283,7 +256,6 @@ export default function PerformerHomePage() {
           setProfile(profileData.user);
         }
 
-        // 有効な演奏者アカウントとプロフィールを確認した後に残高を取得
         const coinResponse = await fetch("/api/coins/balance", {
           headers,
           cache: "no-store",
@@ -335,9 +307,7 @@ export default function PerformerHomePage() {
     };
   }, []);
 
-  const openMenu = (
-    selected: Exclude<MenuKey, "home">
-  ) => {
+  const openMenu = (selected: Exclude<MenuKey, "home">) => {
     setMenu(selected);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -471,8 +441,6 @@ export default function PerformerHomePage() {
                   onClick={() => {
                     if (item.key === "matches") {
                       router.push("/performer/matches");
-                    } else if (item.key === "bands") {
-                      router.push("/performer/bands");
                     } else {
                       openMenu(item.key);
                     }
@@ -488,7 +456,6 @@ export default function PerformerHomePage() {
                       <p className="text-lg font-bold text-gray-900">
                         {item.title}
                       </p>
-
                       <p className="mt-1 text-sm leading-5 text-gray-600">
                         {item.description}
                       </p>
@@ -507,57 +474,22 @@ export default function PerformerHomePage() {
 
             <button
               type="button"
-              onClick={() => router.push("/performer/my-events")}
-              className="mt-4 w-full rounded-2xl border border-purple-200 bg-purple-50 px-5 py-4 text-left shadow-sm transition active:bg-purple-100"
-            >
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-2xl">🎪</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-gray-900">自分のイベント一覧</span>
-                  <span className="mt-1 block text-sm text-gray-600">主催・参加したライブと成立した演奏予定</span>
-                </span>
-                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
               onClick={() => router.push("/performer/calendar")}
-              className="mt-3 w-full rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-left shadow-sm transition active:bg-emerald-100"
-            >
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-2xl">📅</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-gray-900">予定カレンダー</span>
-                  <span className="mt-1 block text-sm text-gray-600">ライブ・成立した演奏予定を月ごとに確認</span>
-                </span>
-                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => router.push("/performer/favorites")}
-              className="mt-5 w-full rounded-2xl border border-yellow-200 bg-yellow-50 px-5 py-4 text-left shadow-sm transition active:bg-yellow-100"
+              className="mt-4 w-full rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-left shadow-sm transition active:bg-emerald-100"
             >
               <div className="flex items-center gap-3">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-2xl">
-                  ⭐
+                  📅
                 </span>
-
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-gray-900">
-                    お気に入り
-                  </p>
-                  <p className="mt-1 text-sm text-gray-600">
-                    気になる施設を見る
-                  </p>
-                </div>
-
-                <span
-                  className="text-xl text-gray-400"
-                  aria-hidden="true"
-                >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold text-gray-900">
+                    予定カレンダー
+                  </span>
+                  <span className="mt-1 block text-sm text-gray-600">
+                    ライブ・成立した演奏予定を月ごとに確認
+                  </span>
+                </span>
+                <span className="text-xl text-gray-400" aria-hidden="true">
                   →
                 </span>
               </div>
@@ -566,9 +498,9 @@ export default function PerformerHomePage() {
             <button
               type="button"
               onClick={() => router.push("/performer/mypage")}
-              className="mt-3 w-full rounded-xl px-4 py-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
+              className="mt-5 w-full rounded-xl px-4 py-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
             >
-              👤 マイページ（プロフィール・レビュー・コイン・退会） →
+              👤 マイページ（プロフィール・バンド・イベント・お気に入り） →
             </button>
           </>
         ) : (
@@ -586,10 +518,7 @@ export default function PerformerHomePage() {
                   </span>
 
                   <div className="min-w-0 flex-1">
-                    <p className="font-bold text-gray-900">
-                      {item.title}
-                    </p>
-
+                    <p className="font-bold text-gray-900">{item.title}</p>
                     <p className="mt-1 text-sm leading-5 text-gray-500">
                       {item.description}
                     </p>

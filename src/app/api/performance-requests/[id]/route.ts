@@ -91,6 +91,16 @@ export async function GET(
 
     const { id } = await context.params;
 
+    if (!UUID_PATTERN.test(id)) {
+      return NextResponse.json(
+        { error: "案件IDが正しくありません" },
+        {
+          status: 400,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    }
+
     let query = supabase
       .from("performance_requests")
       .select(`
@@ -122,7 +132,8 @@ export async function GET(
   )
 `)
       .eq("facilities.users.account_status", "active")
-      .eq("id", id);
+      .eq("id", id)
+      .is("deleted_at", null);
 
     if (user.user_type === "performer") {
       const today = new Intl.DateTimeFormat("en-CA", {
@@ -259,9 +270,10 @@ export async function PATCH(
       await supabase
         .from("performance_requests")
         .select(
-          "id, facility_id, status, request_type, participation_fee, rental_fee"
+          "id, facility_id, status, request_type, participation_fee, rental_fee, deleted_at"
         )
         .eq("id", id)
+        .is("deleted_at", null)
         .single();
 
     if (existingError || !existingRequest) {
@@ -518,7 +530,6 @@ export async function PATCH(
       );
     }
 
-
     const { data, error } = await supabase
       .from("performance_requests")
       .update({
@@ -545,6 +556,7 @@ export async function PATCH(
       .eq("id", id)
       .eq("facility_id", facility.id)
       .eq("status", "open")
+      .is("deleted_at", null)
       .select()
       .maybeSingle();
 
@@ -588,8 +600,12 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
+
     if (!UUID_PATTERN.test(id)) {
-      return NextResponse.json({ error: "案件IDが正しくありません" }, { status: 400 });
+      return NextResponse.json(
+        { error: "案件IDが正しくありません" },
+        { status: 400 }
+      );
     }
 
     const authorization = request.headers.get("authorization");
@@ -637,49 +653,126 @@ export async function DELETE(
 
     if (deletionError || !deletion?.success) {
       const errorCode = deletion?.errorCode;
+
       if (errorCode === "not_found") {
-        return NextResponse.json({ error: "案件が見つかりません" }, { status: 404 });
+        return NextResponse.json(
+          { error: "案件が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      if (errorCode === "already_deleted") {
+        return NextResponse.json(
+          { error: "この案件はすでに削除されています" },
+          { status: 404 }
+        );
       }
       if (errorCode === "not_owner") {
-        return NextResponse.json({ error: "この案件を削除する権限がありません" }, { status: 403 });
+        return NextResponse.json(
+          { error: "この案件を削除する権限がありません" },
+          { status: 403 }
+        );
       }
+
       if (errorCode === "facility_inactive") {
-        return NextResponse.json({ error: "施設アカウントが現在利用できません" }, { status: 403 });
+        return NextResponse.json(
+          { error: "施設アカウントが現在利用できません" },
+          { status: 403 }
+        );
       }
+
       if (errorCode === "not_open") {
-        return NextResponse.json({ error: "募集中の案件のみ削除できます。募集終了またはマッチング済みの案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          {
+            error:
+              "募集中の案件のみ削除できます。募集終了またはマッチング済みの案件は削除できません。",
+          },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_applications") {
-        return NextResponse.json({ error: "応募履歴がある案件は削除できません。応募状況をご確認ください。" }, { status: 409 });
+        return NextResponse.json(
+          {
+            error:
+              "応募履歴がある案件は、募集期限を過ぎてから削除できます。応募状況をご確認ください。",
+          },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_matches") {
-        return NextResponse.json({ error: "マッチング履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "マッチング履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_application_attempts") {
-        return NextResponse.json({ error: "応募試行履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          {
+            error:
+              "応募試行履歴がある案件は、募集期限を過ぎてから削除できます。",
+          },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_band_trade_history") {
-        return NextResponse.json({ error: "バンド応募・取引履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "バンド応募・取引履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_participant_claims") {
-        return NextResponse.json({ error: "参加者確定履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "参加者確定履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_coin_transactions") {
-        return NextResponse.json({ error: "コイン取引履歴がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "コイン取引履歴がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "has_fee_snapshots") {
-        return NextResponse.json({ error: "手数料の記録がある案件は削除できません。" }, { status: 409 });
+        return NextResponse.json(
+          { error: "手数料の記録がある案件は削除できません。" },
+          { status: 409 }
+        );
       }
+
       if (errorCode === "unreviewed_dependency") {
-        console.error("案件削除RPC: 未監査の依存関係またはDELETE triggerを検出しました");
-        return NextResponse.json({ error: "案件の関連データ構造が未確認のため、安全のため削除を中止しました" }, { status: 409 });
+        console.error(
+          "案件削除RPC: 未監査の依存関係またはDELETE triggerを検出しました"
+        );
+
+        return NextResponse.json(
+          {
+            error:
+              "案件の関連データ構造が未確認のため、安全のため削除を中止しました",
+          },
+          { status: 409 }
+        );
       }
-      console.error("案件削除RPCエラー:", deletionError?.message || errorCode);
-      return NextResponse.json({ error: "案件の削除に失敗しました" }, { status: 500 });
+
+      console.error(
+        "案件削除RPCエラー:",
+        deletionError?.message || errorCode
+      );
+
+      return NextResponse.json(
+        { error: "案件の削除に失敗しました" },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({
-      message: "案件を削除しました",
+      message: "削除しました",
     });
   } catch (error) {
     console.error("案件削除APIエラー:", error);

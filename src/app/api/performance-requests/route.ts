@@ -351,6 +351,7 @@ export async function GET(request: NextRequest) {
         `)
         .eq("facilities.users.account_status", "active")
         .eq("status", "open")
+        .is("deleted_at", null)
         .gte("application_deadline", today);
 
       if (requestType === "performance") {

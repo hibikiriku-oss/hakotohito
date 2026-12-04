@@ -116,6 +116,7 @@ export async function GET(request: NextRequest) {
         created_at
       `)
       .eq("facility_id", facility.id)
+      .is("deleted_at", null)
       .order("performance_date", {
         ascending: true,
       });

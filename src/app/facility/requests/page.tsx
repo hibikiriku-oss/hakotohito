@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -110,9 +111,6 @@ function getJapanToday(): string {
 function getEffectiveStatus(
   request: PerformanceRequest
 ): StatusFilter | "other" {
-  // API側で全マッチングを集計した案件全体の状態を優先する。
-  // 個別の最新マッチングがキャンセル済みでも、他の有効な参加者が
-  // 残っている案件をキャンセル表示に上書きしない。
   const value = String(
     request.display_status || request.status || ""
   ).toLowerCase();
@@ -130,7 +128,6 @@ function getEffectiveStatus(
   }
 
   if (value === "open") {
-    // 期限切れは表示・絞り込み上だけ区別し、DBのstatusは変更しない。
     if (
       request.application_deadline &&
       request.application_deadline < getJapanToday()
@@ -211,6 +208,7 @@ export default function FacilityRequestsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleteError, setDeleteError] = useState("");
+  const [deleteSuccess, setDeleteSuccess] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [searchText, setSearchText] = useState("");
@@ -397,18 +395,20 @@ export default function FacilityRequestsPage() {
     const status = getEffectiveStatus(request);
 
     if (status !== "open" && status !== "expired") {
-      setDeleteError("募集中の案件のみ削除できます。");
+      setDeleteError("募集中または募集期限切れの案件のみ削除できます。");
+      setDeleteSuccess("");
       return;
     }
 
     const confirmed = window.confirm(
-      `「${request.title}」を削除しますか？\n\n応募・マッチング・応募試行・コイン取引・バンド取引・参加者確定・手数料の履歴がある案件は削除できません。この操作は取り消せません。`
+      `「${request.title}」を削除しますか？\n\n募集期限切れの案件は、応募・応募試行の履歴があっても削除できます。これらの履歴は保持されます。\n\nマッチング・コイン取引・バンド取引・参加者確定・手数料などの履歴がある案件は削除できません。`
     );
 
     if (!confirmed) return;
 
     setDeletingId(request.id);
     setDeleteError("");
+    setDeleteSuccess("");
 
     try {
       if (!liff.isLoggedIn()) {
@@ -447,9 +447,11 @@ export default function FacilityRequestsPage() {
       );
 
       setDeleteError("");
+      setDeleteSuccess("削除しました");
     } catch (error) {
       console.error("案件削除エラー:", error);
 
+      setDeleteSuccess("");
       setDeleteError(
         error instanceof Error
           ? error.message
@@ -563,6 +565,22 @@ export default function FacilityRequestsPage() {
             <span className="text-lg">→</span>
           </div>
         </button>
+
+        {deleteSuccess && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700"
+          >
+            <p className="font-bold">{deleteSuccess}</p>
+            <button
+              onClick={() => setDeleteSuccess("")}
+              className="mt-2 text-xs underline"
+            >
+              メッセージを閉じる
+            </button>
+          </div>
+        )}
 
         {deleteError && (
           <div
@@ -747,7 +765,6 @@ export default function FacilityRequestsPage() {
             <div className="mt-3 space-y-3">
               {visibleRequests.map((request) => {
                 const status = getEffectiveStatus(request);
-                // 期限切れでもDB上は募集中のままなので、従来どおり削除操作を維持する。
                 const canDelete = status === "open" || status === "expired";
                 const isDeleting = deletingId === request.id;
 
