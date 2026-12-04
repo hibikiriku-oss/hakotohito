@@ -1,5 +1,6 @@
 "use client";
 
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -94,6 +95,22 @@ export default function LessonListPage() {
     Record<string, string>
   >({});
   const [offerFilter, setOfferFilter] = useState<OfferFilter>("all");
+
+  const availableInstrumentOptions = Array.from(
+    new Set([
+      ...instrumentOptions,
+      ...(instrument ? [instrument] : []),
+      ...offers.flatMap((offer) => offer.instruments || []).filter(Boolean),
+    ])
+  );
+
+  const availableGenreOptions = Array.from(
+    new Set([
+      ...genreOptions,
+      ...(genre ? [genre] : []),
+      ...offers.flatMap((offer) => offer.genres || []).filter(Boolean),
+    ])
+  );
 
   useEffect(() => {
     async function initLiff() {
@@ -343,7 +360,7 @@ export default function LessonListPage() {
               className={inputClass}
             >
               <option value="">すべての楽器</option>
-              {instrumentOptions.map((item) => (
+              {availableInstrumentOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>
@@ -356,7 +373,7 @@ export default function LessonListPage() {
               className={inputClass}
             >
               <option value="">すべてのジャンル</option>
-              {genreOptions.map((item) => (
+              {availableGenreOptions.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>

@@ -1,5 +1,7 @@
 "use client";
 
+
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { LESSON_FEATURE_ENABLED } from "@/lib/feature-flags";
@@ -19,17 +21,7 @@ const prefectures = [
   "沖縄県",
 ];
 
-const instrumentOptions = [
-  "ピアノ", "ギター", "ベース", "ドラム",
-  "ヴォーカル", "サックス", "トランペット", "パーカッション",
-  "DJ", "和楽器",
-];
 
-const genreOptions = [
-  "クラシック", "ロック・ポップス", "ジャズ・フュージョン", "ラテン・ボサノバ",
-  "ヒップホップ・ラップ", "R&B", "アカペラ", "DJ・エレクトロ",
-  "ワールドミュージック", "演歌・歌謡曲",
-];
 
 const targetLevelOptions = ["初心者", "アマ", "プロ"];
 
@@ -551,6 +543,9 @@ const response = await fetch(`/api/lesson-offers/${offerId}`, {
               </label>
             ))}
           </div>
+          <p className="text-xs text-gray-500 mt-3">
+            ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+          </p>
 
           <label style={{ display: "block", marginTop: 12 }}>
             その他のジャンル（カンマ区切りで複数入力可）

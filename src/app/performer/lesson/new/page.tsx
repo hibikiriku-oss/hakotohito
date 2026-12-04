@@ -1,21 +1,13 @@
 "use client";
 
+
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { useEffect, useState } from "react";
 import liff from "@line/liff";
 import { LESSON_FEATURE_ENABLED } from "@/lib/feature-flags";
 import LessonFeatureNotice from "@/components/LessonFeatureNotice";
 
-const instrumentOptions = [
-  "ピアノ", "ギター", "ベース", "ドラム",
-  "ヴォーカル", "サックス", "トランペット", "パーカッション",
-  "DJ", "和楽器",
-];
 
-const genreOptions = [
-  "クラシック", "ロック・ポップス", "ジャズ・フュージョン", "ラテン・ボサノバ",
-  "ヒップホップ・ラップ", "R&B", "アカペラ", "DJ・エレクトロ",
-  "ワールドミュージック", "演歌・歌謡曲",
-];
 
 const targetLevelOptions = ["初心者", "アマ", "プロ"];
 
@@ -552,6 +544,9 @@ export default function NewLessonOfferPage() {
                 </label>
               ))}
             </div>
+            <p className="text-xs text-gray-500 mt-3">
+              ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+            </p>
 
             <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
               その他のジャンル

@@ -685,6 +685,9 @@ export default function FacilityRequestPage() {
                   </label>
                 ))}
               </div>
+              <p className="text-xs text-gray-500 mt-3">
+                ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+              </p>
 
               <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
                 その他のジャンル（任意）

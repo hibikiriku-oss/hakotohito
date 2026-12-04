@@ -1,6 +1,8 @@
 
 "use client";
 
+
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -31,31 +33,7 @@ const prefectures = [
   "鹿児島県", "沖縄県",
 ];
 
-const instrumentOptions = [
-  "ピアノ",
-  "ギター",
-  "ベース",
-  "ドラム",
-  "ヴォーカル",
-  "サックス",
-  "トランペット",
-  "パーカッション",
-  "DJ",
-  "和楽器",
-];
 
-const genreOptions = [
-  "クラシック",
-  "ロック・ポップス",
-  "ジャズ・フュージョン",
-  "ラテン・ボサノバ",
-  "ヒップホップ・ラップ",
-  "R&B",
-  "アカペラ",
-  "DJ・エレクトロ",
-  "ワールドミュージック",
-  "演歌・歌謡曲",
-];
 
 const statusLevelOptions: {
   value: Exclude<StatusLevel, "">;
@@ -651,6 +629,9 @@ export default function PerformerProfileEditPage() {
                 </label>
               ))}
             </div>
+            <p className="text-xs text-gray-500 mt-3">
+              ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+            </p>
 
             <label className="block text-sm font-bold mt-4 mb-2">
               その他のジャンル

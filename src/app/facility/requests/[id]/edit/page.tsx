@@ -1,5 +1,7 @@
 "use client";
 
+
+import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import liff from "@line/liff";
@@ -47,19 +49,7 @@ function formatDate(date: string): string {
 
 const PARTICIPATION_TYPES = ["live", "festival", "session"];
 
-const instrumentOptions = [
-  "ピアノ", "ギター", "ウクレレ", "バイオリン", "ビオラ",
-  "チェロ", "コントラバス", "フルート", "クラリネット",
-  "サックス", "トランペット", "トロンボーン", "リコーダー",
-  "ハーモニカ", "オカリナ", "箏", "尺八", "和太鼓",
-  "打楽器", "声楽・歌",
-];
 
-const genreOptions = [
-  "クラシック", "ポップス", "ジャズ", "演歌・歌謡曲",
-  "童謡・唱歌", "アニメ・ゲーム音楽", "映画音楽",
-  "民謡", "邦楽", "ロック", "フォーク", "ゴスペル",
-];
 
 const statusLevelOptions = [
   { value: "beginner", label: "初心者", description: "演奏を始めたばかりの方" },
@@ -736,6 +726,9 @@ export default function FacilityRequestEditPage() {
                   </label>
                 ))}
               </div>
+              <p className="text-xs text-gray-500 mt-3">
+                ダンスやジャグリング、マジックなど音楽と協調するパフォーマンスも大歓迎♫
+              </p>
 
               <label className="block text-sm font-bold text-gray-800 mt-4 mb-2">
                 その他のジャンル（任意）
