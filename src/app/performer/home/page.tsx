@@ -7,7 +7,7 @@ import liff from "@line/liff";
 import AnnouncementTicker from "@/components/AnnouncementTicker";
 import LegalFooter from "@/components/LegalFooter";
 
-type MenuKey = "home" | "offers" | "matches" | "lesson" | "other";
+type MenuKey = "home" | "offers" | "matches" | "recruit" | "other";
 
 type MenuItem = {
   icon: string;
@@ -37,31 +37,49 @@ const menuConfig: Record<
   offers: {
     icon: "🔎",
     title: "オファー",
-    description: "演奏案件を探し、施設からの招待を確認できます。",
+    description: "演奏案件やイベント、レッスンなどを探します。",
     items: [
       {
         icon: "🎵",
-        title: "案件を探す",
-        description: "演奏・イベント参加・レンタルの募集",
-        path: "/performer/requests",
+        title: "演奏案件",
+        description: "施設からの演奏依頼に応募する",
+        path: "/performer/requests?type=performance",
+      },
+      {
+        icon: "🎪",
+        title: "イベント・セッション",
+        description: "他の演奏者と一緒に参加する",
+        path: "/performer/requests?type=event",
+      },
+      {
+        icon: "🎹",
+        title: "レッスンを受講する",
+        description: "他の演奏者が募集しているレッスンを探す",
+        path: "/performer/lesson?mode=others",
+      },
+      {
+        icon: "🎤",
+        title: "ライブ観客募集",
+        description: "他の演奏者やバンドのライブを探す",
+        path: "/performer/live-events?mode=discover",
+      },
+      {
+        icon: "🏠",
+        title: "レンタル",
+        description: "施設や場所を借りる募集を探す",
+        path: "/performer/requests?type=rental",
+      },
+      {
+        icon: "✉️",
+        title: "招待案件",
+        description: "自分に届いた出演依頼を確認する",
+        path: "/performer/invitations",
       },
       {
         icon: "🗺️",
         title: "地図から探す",
-        description: "演奏案件を地図で探す",
+        description: "地図から募集を探す",
         path: "/performer/map",
-      },
-      {
-        icon: "✉️",
-        title: "招待案件を確認する",
-        description: "施設から届いた出演の招待",
-        path: "/performer/invitations",
-      },
-      {
-        icon: "🎤",
-        title: "イベント募集",
-        description: "イベントの参加者を募集・申込する",
-        path: "/performer/live-events",
       },
     ],
   },
@@ -78,34 +96,28 @@ const menuConfig: Record<
       },
     ],
   },
-  lesson: {
-    icon: "🎹",
-    title: "レッスン",
-    description: "レッスンを受ける・教える相手を募集します。",
+  recruit: {
+    icon: "📣",
+    title: "募集する",
+    description: "ライブの集客やレッスンの生徒を募集します。",
     items: [
       {
-        icon: "🔍",
-        title: "募集条件で探す",
-        description: "レッスンの募集内容を確認する",
-        path: "/performer/lesson",
-      },
-      {
-        icon: "🗺️",
-        title: "地図から探す",
-        description: "地図から演奏案件やレッスンを探す",
-        path: "/performer/map",
+        icon: "🎤",
+        title: "ライブ集客",
+        description: "自分のライブの参加者を募集する",
+        path: "/performer/live-events?mode=host",
       },
       {
         icon: "👨‍🏫",
-        title: "生徒を募集する",
-        description: "レッスン条件を登録して生徒を募集する",
-        path: "/performer/lesson/new",
+        title: "レッスン募集",
+        description: "単発・定期レッスンの生徒を募集する",
+        path: "/performer/lesson?mode=mine",
       },
       {
-        icon: "🔁",
-        title: "定期レッスンを募集する",
-        description: "曜日と期間を指定して複数回のレッスンをまとめて募集する",
-        path: "/performer/lesson/recurring",
+        icon: "📚",
+        title: "マイイベント",
+        description: "主催・参加したイベントや活動履歴を確認する",
+        path: "/performer/my-events",
       },
     ],
   },
@@ -131,7 +143,7 @@ const menuConfig: Record<
 };
 
 const mainMenus: Array<{
-  key: "offers" | "matches";
+  key: "offers" | "matches" | "recruit";
   icon: string;
   title: string;
   description: string;
@@ -150,6 +162,13 @@ const mainMenus: Array<{
     title: "マッチング",
     description: "演奏予定・進行状況を確認する",
     style: "border-emerald-200 bg-emerald-50 active:bg-emerald-100",
+  },
+  {
+    key: "recruit",
+    icon: "📣",
+    title: "募集する",
+    description: "ライブ集客やレッスンの生徒を募集する",
+    style: "border-purple-200 bg-purple-50 active:bg-purple-100",
   },
 ];
 
@@ -498,9 +517,20 @@ export default function PerformerHomePage() {
             <button
               type="button"
               onClick={() => router.push("/performer/mypage")}
-              className="mt-5 w-full rounded-xl px-4 py-3 text-sm font-semibold text-gray-500 active:bg-gray-100"
+              className="mt-4 w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-left shadow-sm transition active:bg-gray-50"
             >
-              👤 マイページ（プロフィール・バンド・イベント・お気に入り） →
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gray-50 text-2xl">
+                  👤
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold text-gray-900">マイページ</span>
+                  <span className="mt-1 block text-sm text-gray-600">
+                    自分の情報やバンドを管理する
+                  </span>
+                </span>
+                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+              </div>
             </button>
           </>
         ) : (

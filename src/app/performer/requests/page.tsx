@@ -9,7 +9,7 @@ type Facility = {
   facility_type: string;
 };
 
-type RequestType = "performance" | "events";
+type RequestType = "performance" | "events" | "event" | "rental";
 
 type PerformanceRequest = {
   id: string;
@@ -69,6 +69,8 @@ export default function PerformerRequestsPage() {
 
   const [requestType, setRequestType] =
     useState<RequestType>("performance");
+  const [fixedType, setFixedType] = useState(false);
+  const [typeInitialized, setTypeInitialized] = useState(false);
 
   const [keyword, setKeyword] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
@@ -88,6 +90,15 @@ export default function PerformerRequestsPage() {
   const [sort, setSort] = useState("newest");
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
+
+  useEffect(() => {
+    const type = new URLSearchParams(window.location.search).get("type");
+    if (type === "performance" || type === "event" || type === "rental") {
+      setRequestType(type);
+      setFixedType(true);
+    }
+    setTypeInitialized(true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -165,7 +176,7 @@ export default function PerformerRequestsPage() {
   }, [reloadKey]);
 
   useEffect(() => {
-    if (!lineUserId) return;
+    if (!lineUserId || !typeInitialized) return;
 
     let cancelled = false;
 
@@ -238,6 +249,7 @@ export default function PerformerRequestsPage() {
     };
   }, [
     lineUserId,
+    typeInitialized,
     requestType,
     page,
     sort,
@@ -332,7 +344,11 @@ export default function PerformerRequestsPage() {
   const pageTitle =
     requestType === "performance"
       ? "🎵 演奏案件を探す"
-      : "🎪 イベント・レンタル募集";
+      : requestType === "event"
+        ? "🎪 イベント・セッションを探す"
+        : requestType === "rental"
+          ? "🏠 レンタル募集を探す"
+          : "🎪 イベント・レンタル募集";
 
   if (loading) {
     return (
@@ -374,7 +390,7 @@ export default function PerformerRequestsPage() {
             {pageTitle}
           </h1>
 
-          <div className="mt-5 grid grid-cols-2 gap-2">
+          <div className={`mt-5 grid grid-cols-2 gap-2 ${fixedType ? "hidden" : ""}`}>
             <button
               type="button"
               onClick={() => changeRequestType("performance")}
@@ -437,7 +453,11 @@ export default function PerformerRequestsPage() {
               <p className="mt-2 text-sm leading-6 text-gray-500">
                 {requestType === "performance"
                   ? "自分に合ったオファーを探しましょう。"
-                  : "イベント・セッション・施設レンタルの募集を探しましょう。"}
+                  : requestType === "event"
+                    ? "他の演奏者と一緒に参加できるイベント・セッションを探しましょう。"
+                    : requestType === "rental"
+                      ? "施設や場所のレンタル募集を探しましょう。"
+                      : "イベント・セッション・施設レンタルの募集を探しましょう。"}
               </p>
             </div>
             <div className="shrink-0 rounded-full border border-gray-200 bg-white px-3 py-1.5">
@@ -447,7 +467,7 @@ export default function PerformerRequestsPage() {
           </div>
         </header>
 
-        <div className="mt-5 grid grid-cols-2 gap-2">
+        <div className={`mt-5 grid grid-cols-2 gap-2 ${fixedType ? "hidden" : ""}`}>
           <button
             type="button"
             onClick={() => changeRequestType("performance")}
@@ -726,7 +746,11 @@ export default function PerformerRequestsPage() {
               <h2 className="text-base font-bold text-gray-900">
                 {requestType === "performance"
                   ? "募集中の演奏案件"
-                  : "募集中のイベント・レンタル"}
+                  : requestType === "event"
+                    ? "募集中のイベント・セッション"
+                    : requestType === "rental"
+                      ? "募集中のレンタル"
+                      : "募集中のイベント・レンタル"}
               </h2>
               <p className="mt-1 text-xs text-gray-500">
                 {total === 0

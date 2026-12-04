@@ -266,10 +266,10 @@ export default function PerformerMyEventsPage() {
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-4 py-6 text-gray-900">
       <button
-        onClick={() => router.push("/performer/mypage")}
+        onClick={() => router.push("/performer/home")}
         className="mb-3 text-sm text-blue-700"
       >
-        ← マイページへ戻る
+        ← ホームへ戻る
       </button>
 
       <h1 className="text-2xl font-bold">🎪 マイイベント</h1>

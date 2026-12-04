@@ -199,9 +199,13 @@ export default function Home() {
 
   if (loading) {
     return (
-      <main className="min-h-screen flex flex-col items-center justify-center p-6">
-        <h1 className="text-xl font-bold">読み込み中…</h1>
-        <p className="mt-4 text-sm text-gray-500">
+      <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-4 py-8">
+        <img
+          src="/mmatch-splash-logo.jpg"
+          alt="Mmatch"
+          className="h-auto w-full max-w-xs object-contain"
+        />
+        <p className="mt-6 text-sm text-gray-500">
           LINEとの接続を確認しています
         </p>
       </main>

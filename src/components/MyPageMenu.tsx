@@ -33,12 +33,6 @@ const menuLinks: Record<AccountRole, MenuLink[]> = {
       href: "/performer/bands",
     },
     {
-      icon: "🎪",
-      title: "マイイベント",
-      description: "主催・参加イベントや演奏予定、レッスン履歴を確認",
-      href: "/performer/my-events",
-    },
-    {
       icon: "⭐",
       title: "お気に入り",
       description: "お気に入りに登録した募集・施設を確認",
@@ -153,8 +147,12 @@ export default function MyPageMenu({ role }: Props) {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-gray-50 px-4 py-12 text-center text-sm text-gray-500">
-        アカウントを確認しています...
+      <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+        <img
+          src="/mmatch-splash-logo.jpg"
+          alt="Mmatch"
+          className="h-auto w-full max-w-xs object-contain"
+        />
       </main>
     );
   }

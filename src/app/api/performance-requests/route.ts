@@ -212,7 +212,7 @@ export async function GET(request: NextRequest) {
     const sort = searchParams.get("sort") || "newest";
     const requestType = searchParams.get("requestType") || "performance";
 
-    if (!["performance", "events"].includes(requestType)) {
+    if (!["performance", "events", "event", "rental"].includes(requestType)) {
       return NextResponse.json(
         { error: "募集タイプの指定が正しくありません" },
         { status: 400 }
@@ -356,6 +356,14 @@ export async function GET(request: NextRequest) {
 
       if (requestType === "performance") {
         query = query.eq("request_type", "performance");
+      } else if (requestType === "event") {
+        query = query.in("request_type", [
+          "live",
+          "festival",
+          "session",
+        ]);
+      } else if (requestType === "rental") {
+        query = query.eq("request_type", "rental");
       } else {
         query = query.in("request_type", [
           "live",

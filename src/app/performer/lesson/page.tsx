@@ -81,6 +81,17 @@ export default function LessonListPage() {
     Record<string, string>
   >({});
   const [offerFilter, setOfferFilter] = useState<OfferFilter>("all");
+  const [viewMode, setViewMode] = useState<"" | "mine" | "others">("");
+  const [modeInitialized, setModeInitialized] = useState(false);
+
+  useEffect(() => {
+    const value = new URLSearchParams(window.location.search).get("mode");
+    if (value === "mine" || value === "others") {
+      setViewMode(value);
+      setOfferFilter(value);
+    }
+    setModeInitialized(true);
+  }, []);
 
   const availableInstrumentOptions = Array.from(
     new Set([
@@ -279,14 +290,18 @@ export default function LessonListPage() {
             <div>
               <p className="text-sm text-gray-500">演奏者向け</p>
               <h1 className="text-2xl font-bold text-gray-900 mt-1">
-                🎹 レッスンを探す
+                {viewMode === "others"
+                  ? "🎹 レッスンを受講する"
+                  : viewMode === "mine"
+                    ? "🎹 レッスン募集"
+                    : "🎹 レッスンを探す"}
               </h1>
               <p className="text-sm text-gray-500 mt-2">
-                音楽を教えたい人と学びたい人をつなぎます。
+                {viewMode === "others" ? "受講できるレッスンを探せます。" : viewMode === "mine" ? "自分のレッスン募集を管理できます。" : "音楽を教えたい人と学びたい人をつなぎます。"}
               </p>
             </div>
 
-            {LESSON_FEATURE_ENABLED && (
+            {modeInitialized && LESSON_FEATURE_ENABLED && viewMode !== "others" && (
               <div className="flex shrink-0 flex-col gap-2">
                 <button
                   type="button"
@@ -385,33 +400,39 @@ export default function LessonListPage() {
           </div>
         </section>
 
-        <section className="bg-white border border-gray-200 rounded-2xl p-3 mb-4">
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { value: "all", label: "すべて" },
-              { value: "mine", label: "自分の募集" },
-              { value: "others", label: "他の人の募集" },
-            ].map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() =>
-                  setOfferFilter(item.value as OfferFilter)
-                }
-                className={`rounded-xl px-2 py-3 text-sm font-bold ${
-                  offerFilter === item.value
-                    ? "bg-black text-white"
-                    : "bg-gray-100 text-gray-700"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </section>
+        {modeInitialized && !viewMode && (
+          <section className="bg-white border border-gray-200 rounded-2xl p-3 mb-4">
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { value: "all", label: "すべて" },
+                { value: "mine", label: "自分の募集" },
+                { value: "others", label: "他の人の募集" },
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setOfferFilter(item.value as OfferFilter)}
+                  className={`rounded-xl px-2 py-3 text-sm font-bold ${
+                    offerFilter === item.value
+                      ? "bg-black text-white"
+                      : "bg-gray-100 text-gray-700"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="flex items-center justify-between mb-3">
-          <h2 className="font-bold text-gray-900">レッスン募集一覧</h2>
+          <h2 className="font-bold text-gray-900">
+            {viewMode === "others"
+              ? "受講できるレッスン"
+              : viewMode === "mine"
+                ? "自分のレッスン募集"
+                : "レッスン募集一覧"}
+          </h2>
           {!loading && (
             <span className="text-sm text-gray-500">
               {filteredOffers.length}件
@@ -419,13 +440,13 @@ export default function LessonListPage() {
           )}
         </div>
 
-        {loading && (
+        {(loading || !modeInitialized) && (
           <div className="bg-white border border-gray-200 rounded-2xl p-8 text-center text-gray-500">
             レッスンを読み込み中...
           </div>
         )}
 
-        {!loading && errorMessage && (
+        {modeInitialized && !loading && errorMessage && (
           <div className="bg-white border border-red-200 rounded-2xl p-5">
             <p className="text-sm text-red-600">{errorMessage}</p>
             <button
@@ -438,7 +459,7 @@ export default function LessonListPage() {
           </div>
         )}
 
-        {!loading && !errorMessage && filteredOffers.length === 0 && (
+        {modeInitialized && !loading && !errorMessage && filteredOffers.length === 0 && (
           <div className="bg-white border border-gray-200 rounded-2xl p-8 text-center">
             <div className="text-4xl mb-3">🎼</div>
             <p className="font-bold text-gray-800">
@@ -447,7 +468,7 @@ export default function LessonListPage() {
             <p className="text-sm text-gray-500 mt-2">
               検索条件を変えるか、新しいレッスン募集を登録してください。
             </p>
-            {LESSON_FEATURE_ENABLED && (
+            {modeInitialized && LESSON_FEATURE_ENABLED && viewMode !== "others" && (
               <button
                 type="button"
                 onClick={() => router.push("/performer/lesson/new")}
@@ -459,7 +480,7 @@ export default function LessonListPage() {
           </div>
         )}
 
-        {!loading && !errorMessage && filteredOffers.length > 0 && (
+        {modeInitialized && !loading && !errorMessage && filteredOffers.length > 0 && (
           <div className="space-y-4">
             {filteredOffers.map((offer) => {
               const teacher = offer.performers;
