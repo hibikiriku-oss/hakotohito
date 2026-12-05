@@ -47,16 +47,6 @@ export default function Home() {
           return;
         }
 
-        const lineProfile = await liff.getProfile();
-
-        if (cancelled) return;
-
-        setProfile({
-          userId: lineProfile.userId,
-          displayName: lineProfile.displayName,
-          pictureUrl: lineProfile.pictureUrl,
-        });
-
         const idToken = liff.getIDToken();
 
         if (!idToken) {
@@ -106,6 +96,15 @@ export default function Home() {
             data.error || "ユーザー情報の確認に失敗しました。"
           );
         }
+
+        // 未登録ユーザーのみ、登録画面に必要なプロフィールを取得
+        const lineProfile = await liff.getProfile();
+        if (cancelled) return;
+        setProfile({
+          userId: lineProfile.userId,
+          displayName: lineProfile.displayName,
+          pictureUrl: lineProfile.pictureUrl,
+        });
       } catch (err) {
         console.error("LIFF / ユーザー確認エラー:", err);
 
