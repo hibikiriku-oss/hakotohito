@@ -50,6 +50,7 @@ export async function verifyLineIdToken(
       },
       body: params.toString(),
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!response.ok) {
