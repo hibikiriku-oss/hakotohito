@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import liff from "@line/liff";
 import AnnouncementTicker from "@/components/AnnouncementTicker";
 import LegalFooter from "@/components/LegalFooter";
+import { getHomeSession, setHomeSession, updateHomeCoinBalance } from "@/lib/home-session-cache";
 
 type UserProfile = {
   display_name: string | null;
@@ -18,20 +19,11 @@ type UserProfile = {
 export default function FacilityHomePage() {
   const router = useRouter();
 
-  const [coinBalance, setCoinBalance] =
-    useState<number | null>(null);
-
-  const [coinLoading, setCoinLoading] =
-    useState(true);
-
-  const [profile, setProfile] =
-    useState<UserProfile | null>(null);
-
-  const [authLoading, setAuthLoading] =
-    useState(true);
-
-  const [authError, setAuthError] =
-    useState<string | null>(null);
+  const [coinBalance, setCoinBalance] = useState<number | null>(null);
+  const [coinLoading, setCoinLoading] = useState(true);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,122 +31,98 @@ export default function FacilityHomePage() {
     async function loadUserData() {
       try {
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+        if (!liffId) throw new Error("LINEログインの設定がありません");
 
-        if (!liffId) {
-          throw new Error("LINEログインの設定がありません");
-        }
-
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
-
+        await liff.init({ liffId, withLoginOnExternalBrowser: true });
         if (!liff.isLoggedIn()) {
           liff.login();
           return;
         }
 
         const idToken = liff.getIDToken();
-
         if (!idToken) {
-          throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
-          );
+          throw new Error("LINEの本人確認情報を取得できません。再ログインしてください。");
         }
 
-        const headers = {
-          Authorization: `Bearer ${idToken}`,
-        };
+        const cached = getHomeSession<UserProfile>("facility", idToken);
+        if (cached) {
+          setProfile(cached.profile);
+          setCoinBalance(cached.coinBalance);
+          setAuthLoading(false);
+          setCoinLoading(false);
 
-        // まず有効なユーザーアカウントを確認
-        const profileResponse = await fetch("/api/users", {
-          headers,
-          cache: "no-store",
-        });
+          try {
+            const response = await fetch("/api/coins/balance", {
+              headers: { Authorization: `Bearer ${idToken}` },
+              cache: "no-store",
+            });
+            if (response.status === 401 || response.status === 404) {
+              window.location.replace("/");
+              return;
+            }
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "コイン残高の更新に失敗しました");
+            const balance = Number(data.coinBalance ?? 0);
+            if (!cancelled) setCoinBalance(balance);
+            updateHomeCoinBalance("facility", idToken, balance);
+          } catch (error) {
+            console.error("施設コイン残高更新エラー:", error);
+          }
+          return;
+        }
 
-        if (
-          profileResponse.status === 401 ||
-          profileResponse.status === 404
-        ) {
+        const headers = { Authorization: `Bearer ${idToken}` };
+        const profileResponse = await fetch("/api/users", { headers, cache: "no-store" });
+        if (profileResponse.status === 401 || profileResponse.status === 404) {
           window.location.replace("/");
           return;
         }
 
-        const profileData = await profileResponse
-          .json()
-          .catch(() => ({}));
-
+        const profileData = await profileResponse.json().catch(() => ({}));
         if (!profileResponse.ok || !profileData.user) {
-          throw new Error(
-            profileData.error ||
-              "プロフィール情報の取得に失敗しました"
-          );
+          throw new Error(profileData.error || "プロフィール情報の取得に失敗しました");
         }
 
         const user = profileData.user as UserProfile;
-
         if (user.account_status === "pending_approval") {
           window.location.replace("/lobby");
           return;
         }
-
         if (user.user_type !== "facility") {
           if (user.user_type === "performer") {
             window.location.replace("/performer/home");
             return;
           }
-
           throw new Error("アカウント種別を確認できません");
         }
 
-        if (!cancelled) {
-          setProfile({
-            display_name: user.display_name ?? null,
-            picture_url: user.picture_url ?? null,
-            avatar_type: user.avatar_type ?? "line",
-            avatar_emoji: user.avatar_emoji ?? null,
-            user_type: user.user_type,
-            account_status: user.account_status,
-          });
-        }
+        const normalizedUser: UserProfile = {
+          display_name: user.display_name ?? null,
+          picture_url: user.picture_url ?? null,
+          avatar_type: user.avatar_type ?? "line",
+          avatar_emoji: user.avatar_emoji ?? null,
+          user_type: user.user_type,
+          account_status: user.account_status,
+        };
+        if (!cancelled) setProfile(normalizedUser);
 
-        // 有効な施設アカウントを確認した後に残高を取得
-        const coinResponse = await fetch("/api/coins/balance", {
-          headers,
-          cache: "no-store",
-        });
-
-        if (
-          coinResponse.status === 401 ||
-          coinResponse.status === 404
-        ) {
+        const coinResponse = await fetch("/api/coins/balance", { headers, cache: "no-store" });
+        if (coinResponse.status === 401 || coinResponse.status === 404) {
           window.location.replace("/");
           return;
         }
-
-        const coinData = await coinResponse
-          .json()
-          .catch(() => ({}));
-
+        const coinData = await coinResponse.json().catch(() => ({}));
         if (!coinResponse.ok) {
-          throw new Error(
-            coinData.error ||
-              "コイン残高の取得に失敗しました"
-          );
+          throw new Error(coinData.error || "コイン残高の取得に失敗しました");
         }
 
-        if (!cancelled) {
-          setCoinBalance(coinData.coinBalance ?? 0);
-        }
+        const balance = Number(coinData.coinBalance ?? 0);
+        setHomeSession("facility", idToken, normalizedUser, balance);
+        if (!cancelled) setCoinBalance(balance);
       } catch (error) {
         console.error("施設ホーム情報取得エラー:", error);
-
         if (!cancelled) {
-          setAuthError(
-            error instanceof Error
-              ? error.message
-              : "アカウント情報を確認できませんでした"
-          );
+          setAuthError(error instanceof Error ? error.message : "アカウント情報を確認できませんでした");
         }
       } finally {
         if (!cancelled) {
@@ -164,13 +132,11 @@ export default function FacilityHomePage() {
       }
     }
 
-    loadUserData();
-
+    void loadUserData();
     return () => {
       cancelled = true;
     };
   }, []);
-
   const avatarEmoji =
     profile?.avatar_type === "emoji" &&
     profile.avatar_emoji

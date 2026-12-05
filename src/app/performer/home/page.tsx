@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import liff from "@line/liff";
 import AnnouncementTicker from "@/components/AnnouncementTicker";
 import LegalFooter from "@/components/LegalFooter";
+import { getHomeSession, setHomeSession, updateHomeCoinBalance } from "@/lib/home-session-cache";
 
 type MenuKey = "home" | "offers" | "matches" | "recruit" | "other";
 
@@ -196,15 +197,9 @@ export default function PerformerHomePage() {
     async function loadUserData() {
       try {
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+        if (!liffId) throw new Error("LINEログインの設定がありません");
 
-        if (!liffId) {
-          throw new Error("LINEログインの設定がありません");
-        }
-
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
+        await liff.init({ liffId, withLoginOnExternalBrowser: true });
 
         if (!liff.isLoggedIn()) {
           liff.login();
@@ -212,38 +207,51 @@ export default function PerformerHomePage() {
         }
 
         const accessToken = liff.getAccessToken();
-
         if (!accessToken) {
-          throw new Error(
-            "LINEのアクセストークンを取得できません。再ログインしてください。"
-          );
+          throw new Error("LINEのアクセストークンを取得できません。再ログインしてください。");
         }
 
-        const headers = {
-          Authorization: `Bearer ${accessToken}`,
-        };
+        const cached = getHomeSession<UserProfile>("performer", accessToken);
+        if (cached) {
+          setProfile(cached.profile);
+          setCoinBalance(cached.coinBalance);
+          setAuthLoading(false);
+          setCoinLoading(false);
 
-        const profileResponse = await fetch("/api/users", {
-          headers,
-          cache: "no-store",
-        });
+          const refreshBalance = async () => {
+            try {
+              const response = await fetch("/api/coins/balance", {
+                headers: { Authorization: `Bearer ${accessToken}` },
+                cache: "no-store",
+              });
+              if (response.status === 401 || response.status === 404) {
+                window.location.replace("/");
+                return;
+              }
+              const data = await response.json().catch(() => ({}));
+              if (!response.ok) throw new Error(data.error || "コイン残高の更新に失敗しました");
+              const balance = Number(data.coinBalance ?? 0);
+              if (!cancelled) setCoinBalance(balance);
+              updateHomeCoinBalance("performer", accessToken, balance);
+            } catch (error) {
+              console.error("コイン残高更新エラー:", error);
+            }
+          };
+          void refreshBalance();
+          return;
+        }
 
-        if (
-          profileResponse.status === 401 ||
-          profileResponse.status === 404
-        ) {
+        const headers = { Authorization: `Bearer ${accessToken}` };
+        const profileResponse = await fetch("/api/users", { headers, cache: "no-store" });
+
+        if (profileResponse.status === 401 || profileResponse.status === 404) {
           window.location.replace("/");
           return;
         }
 
-        const profileData = await profileResponse
-          .json()
-          .catch(() => ({}));
-
+        const profileData = await profileResponse.json().catch(() => ({}));
         if (!profileResponse.ok || !profileData.user) {
-          throw new Error(
-            profileData.error || "ユーザー情報を確認できません"
-          );
+          throw new Error(profileData.error || "ユーザー情報を確認できません");
         }
 
         if (profileData.user.account_status === "pending_approval") {
@@ -256,68 +264,39 @@ export default function PerformerHomePage() {
             window.location.replace("/facility/home");
             return;
           }
-
           throw new Error("アカウント種別を確認できません");
         }
 
-        const performerResponse = await fetch("/api/performers/profile", {
-          headers,
-          cache: "no-store",
-        });
-
+        const performerResponse = await fetch("/api/performers/profile", { headers, cache: "no-store" });
         if (performerResponse.status === 404) {
           window.location.replace("/performer");
           return;
         }
-
         if (!performerResponse.ok) {
-          const performerData = await performerResponse
-            .json()
-            .catch(() => ({}));
-          throw new Error(
-            performerData.error || "演奏者プロフィールを確認できません"
-          );
+          const data = await performerResponse.json().catch(() => ({}));
+          throw new Error(data.error || "演奏者プロフィールを確認できません");
         }
 
-        if (!cancelled) {
-          setProfile(profileData.user);
-        }
+        const user = profileData.user as UserProfile;
+        if (!cancelled) setProfile(user);
 
-        const coinResponse = await fetch("/api/coins/balance", {
-          headers,
-          cache: "no-store",
-        });
-
-        if (
-          coinResponse.status === 401 ||
-          coinResponse.status === 404
-        ) {
+        const coinResponse = await fetch("/api/coins/balance", { headers, cache: "no-store" });
+        if (coinResponse.status === 401 || coinResponse.status === 404) {
           window.location.replace("/");
           return;
         }
-
-        const coinData = await coinResponse
-          .json()
-          .catch(() => ({}));
-
+        const coinData = await coinResponse.json().catch(() => ({}));
         if (!coinResponse.ok) {
-          throw new Error(
-            coinData.error || "コイン残高の取得に失敗しました"
-          );
+          throw new Error(coinData.error || "コイン残高の取得に失敗しました");
         }
 
-        if (!cancelled) {
-          setCoinBalance(coinData.coinBalance ?? 0);
-        }
+        const balance = Number(coinData.coinBalance ?? 0);
+        setHomeSession("performer", accessToken, user, balance);
+        if (!cancelled) setCoinBalance(balance);
       } catch (error) {
         console.error("ユーザー情報取得エラー:", error);
-
         if (!cancelled) {
-          setAuthError(
-            error instanceof Error
-              ? error.message
-              : "アカウント情報を確認できませんでした"
-          );
+          setAuthError(error instanceof Error ? error.message : "アカウント情報を確認できませんでした");
         }
       } finally {
         if (!cancelled) {
@@ -327,13 +306,11 @@ export default function PerformerHomePage() {
       }
     }
 
-    loadUserData();
-
+    void loadUserData();
     return () => {
       cancelled = true;
     };
   }, []);
-
   const openMenu = (selected: Exclude<MenuKey, "home">) => {
     setMenu(selected);
     const url = new URL(window.location.href);

@@ -58,7 +58,6 @@ export default function PerformerLayout({
           return;
         }
 
-        const profile = await liff.getProfile();
 
         const response = await fetch("/api/coins/balance", {
           headers: {
@@ -96,7 +95,7 @@ export default function PerformerLayout({
     return () => {
       cancelled = true;
     };
-  }, [isHome, pathname]);
+  }, [isHome]);
 
   return (
     <>
