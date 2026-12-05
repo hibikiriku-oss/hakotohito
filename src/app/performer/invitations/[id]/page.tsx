@@ -701,16 +701,16 @@ export default function PerformerInvitationDetailPage() {
               </div>
             )}
 
-            {/* ホーム */}
+            {/* オファー一覧へ戻る */}
             <button
               type="button"
               onClick={() =>
-                router.push("/performer/home")
+                router.push("/performer/invitations")
               }
               disabled={processing}
               className="w-full text-gray-500 py-3 text-sm font-medium disabled:opacity-50"
             >
-              ← ホームに戻る
+              ← オファー一覧に戻る
             </button>
           </div>
         </div>

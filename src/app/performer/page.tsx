@@ -79,6 +79,8 @@ export default function PerformerPage() {
 
   const [bio, setBio] = useState("");
   const [loading, setLoading] = useState(false);
+  const [checkingAccount, setCheckingAccount] = useState(true);
+  const [accountCheckError, setAccountCheckError] = useState("");
 
   useEffect(() => {
     async function initLiff() {
@@ -140,9 +142,11 @@ export default function PerformerPage() {
         }
         const profile = await liff.getProfile();
         setLineUserId(profile.userId);
+        setCheckingAccount(false);
       } catch (error) {
         console.error("LIFF ERROR:", error);
-        alert("LINE情報の取得に失敗しました");
+        setAccountCheckError("LINE情報・アカウントの確認に失敗しました。再読み込みしてください。");
+        setCheckingAccount(false);
       }
     }
 
@@ -291,6 +295,22 @@ export default function PerformerPage() {
       setLoading(false);
     }
   };
+
+  if (checkingAccount) {
+    return (
+      <main className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+        <p className="text-sm text-gray-500">しばらくお待ちください・・・</p>
+      </main>
+    );
+  }
+
+  if (accountCheckError) {
+    return (
+      <main className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+        <p className="text-sm text-red-600">{accountCheckError}</p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-gray-50">

@@ -404,7 +404,7 @@ const response = await fetch(`/api/lesson-offers/${offerId}`, {
       <main style={{ padding: 20, maxWidth: 640, margin: "0 auto" }}>
         <h1>レッスン募集の編集</h1>
         <p style={{ color: "#c62828" }}>{errorMessage}</p>
-        <button type="button" onClick={() => router.back()}>
+        <button type="button" onClick={() => router.push(`/performer/lesson/${offerId}`)}>
           戻る
         </button>
       </main>
