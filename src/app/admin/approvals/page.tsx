@@ -12,22 +12,51 @@ type PendingUser = {
   created_at: string;
 };
 
+const REAUTH_KEY = "admin_approvals_liff_reauth";
+
+function getTokenExpiration(idToken: string): number | null {
+  try {
+    const payload = idToken.split(".")[1];
+    if (!payload) return null;
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+    const parsed = JSON.parse(decoded) as { exp?: unknown };
+    return typeof parsed.exp === "number" ? parsed.exp : null;
+  } catch {
+    return null;
+  }
+}
 export default function AdminApprovalsPage() {
-  const [token, setToken] = useState("");
+  const [liffReady, setLiffReady] = useState(false);
   const [users, setUsers] = useState<PendingUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = useCallback(async (idToken: string) => {
+  const getFreshIdToken = useCallback(() => {
+    if (!liff.isLoggedIn()) {
+      liff.login({ redirectUri: window.location.href });
+      throw new Error("LINEログインを確認しています。画面を開き直してください。");
+    }
+    const idToken = liff.getIDToken();
+    if (!idToken) throw new Error("LINEの本人確認情報を取得できません。");
+    return idToken;
+  }, []);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
+      const idToken = getFreshIdToken();
       const response = await fetch("/api/admin/users/approvals", {
-        headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store",
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: "no-store",
       });
       const data = await response.json();
+      if (response.status === 401) {
+        throw new Error(data.error || "LINEの本人確認に失敗しました。LINEアプリから画面を開き直してください。");
+      }
       if (!response.ok) throw new Error(data.error || "承認待ち一覧を取得できませんでした。");
       setUsers(data.users ?? []);
     } catch (e) {
@@ -35,7 +64,7 @@ export default function AdminApprovalsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [getFreshIdToken]);
 
   useEffect(() => {
     let active = true;
@@ -44,14 +73,37 @@ export default function AdminApprovalsPage() {
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
         if (!liffId) throw new Error("NEXT_PUBLIC_LIFF_ID が設定されていません。");
         await liff.init({ liffId, withLoginOnExternalBrowser: true });
-        if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
+        if (!liff.isLoggedIn()) {
+          liff.login({ redirectUri: window.location.href });
+          return;
+        }
+        if (!active) return;
+
         const idToken = liff.getIDToken();
         if (!idToken) throw new Error("LINEの本人確認情報を取得できません。");
-        if (!active) return;
-        setToken(idToken);
-        await load(idToken);
+
+        const expiration = getTokenExpiration(idToken);
+        if (expiration !== null && expiration <= Math.floor(Date.now() / 1000)) {
+          if (liff.isInClient()) {
+            throw new Error("LINE IDトークンの有効期限が切れています。LINEアプリから画面を開き直してください。");
+          }
+          if (sessionStorage.getItem(REAUTH_KEY) === "1") {
+            throw new Error("LINEの再ログイン後も本人確認情報を更新できませんでした。画面を開き直してください。");
+          }
+          sessionStorage.setItem(REAUTH_KEY, "1");
+          liff.logout();
+          window.location.reload();
+          return;
+        }
+
+        sessionStorage.removeItem(REAUTH_KEY);
+        setLiffReady(true);
+        await load();
       } catch (e) {
-        if (active) { setError(e instanceof Error ? e.message : "管理者認証に失敗しました。"); setLoading(false); }
+        if (active) {
+          setError(e instanceof Error ? e.message : "管理者認証に失敗しました。");
+          setLoading(false);
+        }
       }
     }
     void initialize();
@@ -59,17 +111,26 @@ export default function AdminApprovalsPage() {
   }, [load]);
 
   const approve = async (user: PendingUser) => {
-    if (!token || savingId) return;
+    if (!liffReady || savingId) return;
     const label = user.display_name || "名前未設定";
     if (!window.confirm(`${label} さん（${user.user_type === "performer" ? "演奏者" : "施設"}）の登録を承認しますか？`)) return;
-    setSavingId(user.id); setError(""); setNotice("");
+    setSavingId(user.id);
+    setError("");
+    setNotice("");
     try {
+      const idToken = getFreshIdToken();
       const response = await fetch("/api/admin/users/approvals", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({ userId: user.id }),
       });
       const data = await response.json();
+      if (response.status === 401) {
+        throw new Error(data.error || "LINEの本人確認に失敗しました。LINEアプリから画面を開き直してください。");
+      }
       if (!response.ok) throw new Error(data.error || "承認に失敗しました。");
       setUsers(previous => previous.filter(item => item.id !== user.id));
       setNotice(`${label} さんの登録を承認しました。`);
@@ -93,7 +154,7 @@ export default function AdminApprovalsPage() {
         {notice && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-green-800">{notice}</p>}
         <div className="mb-4 flex items-center justify-between">
           <p className="font-bold">承認待ち：{users.length}件</p>
-          <button type="button" disabled={!token || loading} onClick={() => void load(token)} className="rounded-xl border bg-white px-4 py-2 text-sm font-bold disabled:opacity-50">再読み込み</button>
+          <button type="button" disabled={!liffReady || loading} onClick={() => void load()} className="rounded-xl border bg-white px-4 py-2 text-sm font-bold disabled:opacity-50">再読み込み</button>
         </div>
         {loading ? <p className="py-10 text-center text-gray-500">読み込み中…</p> : users.length === 0 ? (
           <div className="rounded-2xl border bg-white p-8 text-center text-gray-500">現在、承認待ちのユーザーはいません。</div>
