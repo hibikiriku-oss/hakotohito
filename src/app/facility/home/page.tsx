@@ -306,7 +306,7 @@ export default function FacilityHomePage() {
             <button
               type="button"
               onClick={() =>
-                router.push("/facility/request")
+                router.push("/facility/request?returnTo=%2Ffacility%2Fhome")
               }
               className="w-full bg-white border border-gray-200 rounded-2xl p-5 text-left shadow-sm active:scale-[0.99] transition"
             >

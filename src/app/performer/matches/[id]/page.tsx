@@ -59,6 +59,15 @@ export default function PerformerMatchDetailPage() {
   const params = useParams();
   const matchId = params.id as string;
 
+  const handleBack = () => {
+    const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+    router.push(
+      returnTo === "/performer/my-events"
+        ? "/performer/my-events"
+        : "/performer/matches"
+    );
+  };
+
   const [match, setMatch] = useState<Match | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -485,7 +494,7 @@ export default function PerformerMatchDetailPage() {
           </div>
 
           <button
-            onClick={() => router.push("/performer/matches")}
+            onClick={() => handleBack()}
             className="w-full mt-5 rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-700 shadow-sm active:bg-gray-50"
           >
             ← マッチング一覧へ戻る
@@ -506,7 +515,7 @@ export default function PerformerMatchDetailPage() {
           </div>
 
           <button
-            onClick={() => router.push("/performer/matches")}
+            onClick={() => handleBack()}
             className="w-full mt-5 rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-700 shadow-sm"
           >
             ← マッチング一覧へ戻る
@@ -530,7 +539,7 @@ export default function PerformerMatchDetailPage() {
           </div>
 
           <button
-            onClick={() => router.push("/performer/matches")}
+            onClick={() => handleBack()}
             className="w-full mt-5 rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-700 shadow-sm"
           >
             ← マッチング一覧へ戻る
@@ -582,7 +591,7 @@ export default function PerformerMatchDetailPage() {
     <main className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto min-h-screen px-4 py-6">
         <button
-          onClick={() => router.push("/performer/matches")}
+          onClick={() => handleBack()}
           className="inline-flex items-center text-sm font-medium text-gray-500 active:text-gray-800"
         >
           ← マッチング一覧へ戻る
@@ -1241,7 +1250,7 @@ export default function PerformerMatchDetailPage() {
         </section>
 
         <button
-          onClick={() => router.push("/performer/matches")}
+          onClick={() => handleBack()}
           className="w-full mt-6 rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-600 shadow-sm active:bg-gray-50"
         >
           ← マッチング一覧へ戻る

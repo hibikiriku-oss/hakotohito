@@ -217,10 +217,10 @@ export default function PerformerInvitationsPage() {
         {/* ヘッダー */}
         <header className="mb-6">
           <button
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=offers")}
             className="inline-flex items-center text-sm text-gray-500 hover:text-gray-900 transition"
           >
-            ← ホームに戻る
+            ← オファーに戻る
           </button>
 
           <div className="mt-5">
@@ -440,10 +440,10 @@ export default function PerformerInvitationsPage() {
         {/* ホームへ */}
         {invitations.length > 0 && (
           <button
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=offers")}
             className="w-full mt-6 border border-gray-200 bg-white text-gray-700 rounded-xl py-3.5 font-medium hover:bg-gray-50 transition"
           >
-            ← ホームに戻る
+            ← オファーに戻る
           </button>
         )}
       </div>

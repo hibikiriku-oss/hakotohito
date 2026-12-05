@@ -680,7 +680,7 @@ export default function PerformerRequestDetailPage() {
       setPersonalApplicationStatus("pending");
 
       alert("個人名義で応募しました！");
-      router.push("/performer/home");
+      router.push("/performer/requests");
     } catch (error) {
       console.error("個人応募エラー:", error);
       alert("通信エラーが発生しました");
@@ -833,7 +833,7 @@ export default function PerformerRequestDetailPage() {
         `バンド「${selectedBand.name || "バンド名未設定"}」で応募しました！\n\n消費コイン：${spentCoins}コイン${balanceMessage}${notificationMessage}`
       );
 
-      router.push("/performer/home");
+      router.push("/performer/requests");
     } catch (error) {
       console.error("バンド応募エラー:", error);
       alert("通信エラーが発生しました。応募履歴を確認してから再度お試しください。");

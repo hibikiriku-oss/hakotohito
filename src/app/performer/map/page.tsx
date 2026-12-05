@@ -525,7 +525,7 @@ export default function PerformerMapPage() {
     >
       <button
         type="button"
-        onClick={() => router.push("/performer/home")}
+        onClick={() => router.push("/performer/home?menu=offers")}
         style={{
           padding: "7px 11px",
           marginBottom: 8,
@@ -535,7 +535,7 @@ export default function PerformerMapPage() {
           cursor: "pointer",
         }}
       >
-        ← ホームに戻る
+        ← オファーに戻る
       </button>
 
       <h1

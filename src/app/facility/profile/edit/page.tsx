@@ -157,7 +157,7 @@ export default function FacilityProfileEditPage() {
       }
 
       alert("施設プロフィールを更新しました！");
-      router.push("/facility/home");
+      router.push("/facility/mypage");
     } catch (error) {
       console.error("施設プロフィール更新エラー:", error);
       alert("通信エラーが発生しました");
@@ -246,11 +246,11 @@ export default function FacilityProfileEditPage() {
         <header className="mb-6">
           <button
             type="button"
-            onClick={() => router.push("/facility/home")}
+            onClick={() => router.push("/facility/mypage")}
             disabled={withdrawing}
             className="text-sm text-gray-500 font-bold mb-5"
           >
-            ← 施設ホームに戻る
+            ← マイページに戻る
           </button>
 
           <div className="w-14 h-14 rounded-2xl bg-black text-white flex items-center justify-center text-3xl shadow-sm mb-4">
@@ -505,7 +505,7 @@ export default function FacilityProfileEditPage() {
 
             <button
               type="button"
-              onClick={() => router.push("/facility/home")}
+              onClick={() => router.push("/facility/mypage")}
               disabled={saving || withdrawing}
               className="w-full mt-3 bg-white border border-gray-200 text-gray-700 rounded-2xl py-3.5 font-bold disabled:opacity-50"
             >

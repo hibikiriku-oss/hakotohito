@@ -468,10 +468,10 @@ export default function FacilityRequestEditPage() {
         <div className="max-w-md mx-auto px-4 py-6">
           <button
             type="button"
-            onClick={() => router.push("/facility/requests")}
+            onClick={() => router.push(`/facility/requests/${requestId}`)}
             className="text-sm text-gray-500 mb-5"
           >
-            ← オファー一覧に戻る
+            ← オファー詳細に戻る
           </button>
           <div className="bg-white border border-gray-200 rounded-2xl p-6">
             <h1 className="text-xl font-bold text-gray-900">

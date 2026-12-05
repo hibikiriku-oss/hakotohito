@@ -557,7 +557,7 @@ export default function FacilityRequestsPage() {
         </header>
 
         <button
-          onClick={() => router.push("/facility/request")}
+          onClick={() => router.push("/facility/request?returnTo=%2Ffacility%2Frequests")}
           className="w-full bg-black text-white rounded-2xl p-4 font-bold shadow-sm active:scale-[0.99] transition"
         >
           <div className="flex items-center justify-between">
@@ -722,7 +722,7 @@ export default function FacilityRequestsPage() {
               演奏者を募集できます。
             </p>
             <button
-              onClick={() => router.push("/facility/request")}
+              onClick={() => router.push("/facility/request?returnTo=%2Ffacility%2Frequests")}
               className="w-full mt-5 bg-black text-white rounded-xl p-4 font-bold"
             >
               🎵 オファーを登録する

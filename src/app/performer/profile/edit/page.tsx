@@ -358,7 +358,7 @@ export default function PerformerProfileEditPage() {
       }
 
       alert("プロフィールを更新しました");
-      router.push("/performer/home");
+      router.push("/performer/home?menu=other");
     } catch (err) {
       const message =
         err instanceof Error
@@ -437,7 +437,7 @@ export default function PerformerProfileEditPage() {
   if (error && !name) {
     return (
       <main className="min-h-screen bg-gray-50 p-6">
-        <button onClick={() => router.push("/performer/home")}>
+        <button onClick={() => router.push("/performer/home?menu=other")}>
           ← ホームへ戻る
         </button>
         <p className="mt-6 text-red-600">{error}</p>
@@ -450,7 +450,7 @@ export default function PerformerProfileEditPage() {
       <div className="max-w-md mx-auto px-4 py-6 pb-10">
         <button
           type="button"
-          onClick={() => router.push("/performer/home")}
+          onClick={() => router.push("/performer/home?menu=other")}
           className="text-sm text-gray-500"
           disabled={withdrawing}
         >
@@ -765,7 +765,7 @@ export default function PerformerProfileEditPage() {
 
           <button
             type="button"
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=other")}
             disabled={saving || withdrawing}
             className="w-full border border-gray-200 text-gray-600 rounded-2xl p-4 font-bold bg-white disabled:opacity-50"
           >

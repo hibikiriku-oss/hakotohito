@@ -133,6 +133,15 @@ export default function LessonDetailPage() {
   const router = useRouter();
   const offerId = params.id;
 
+  const handleBack = () => {
+    const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+    router.push(
+      returnTo === "/performer/my-events"
+        ? "/performer/my-events"
+        : "/performer/lesson"
+    );
+  };
+
   const [offer, setOffer] = useState<LessonOffer | null>(null);
   const [lineUserId, setLineUserId] = useState("");
   const [message, setMessage] = useState("");
@@ -366,7 +375,7 @@ const response = await fetch(
       <main className="mx-auto max-w-xl p-4">
         <button
           type="button"
-          onClick={() => router.push("/performer/lesson")}
+          onClick={() => handleBack()}
           className="mb-4 rounded-lg border px-4 py-2"
         >
           ← レッスン一覧に戻る
@@ -393,7 +402,7 @@ const response = await fetch(
     <main className="mx-auto max-w-xl space-y-4 p-4 pb-10">
       <button
         type="button"
-        onClick={() => router.push("/performer/lesson")}
+        onClick={() => handleBack()}
         className="rounded-lg border px-4 py-2 text-sm"
       >
         ← レッスン一覧に戻る

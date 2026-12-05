@@ -189,10 +189,10 @@ export default function FacilityMatchDisputePage() {
             {error || "マッチング情報が見つかりません"}
           </p>
           <button
-            onClick={() => router.push("/facility/matches")}
+            onClick={() => router.push(`/facility/matches/${matchId}`)}
             className="mt-6 w-full bg-black text-white rounded-xl p-4"
           >
-            マッチング一覧に戻る
+            マッチング詳細に戻る
           </button>
         </div>
       </main>

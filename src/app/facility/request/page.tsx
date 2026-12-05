@@ -336,7 +336,8 @@ export default function FacilityRequestPage() {
       }
 
       alert("オファーを登録しました！");
-      window.location.href = "/facility/home";
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+      window.location.href = returnTo === "/facility/requests" ? "/facility/requests" : "/facility/home";
     } catch (error) {
       console.error("登録エラー:", error);
       alert("通信エラーが発生しました");
@@ -351,7 +352,7 @@ export default function FacilityRequestPage() {
         <header className="pb-6">
           <button
             type="button"
-            onClick={() => window.history.back()}
+            onClick={() => { const returnTo = new URLSearchParams(window.location.search).get("returnTo"); window.location.href = returnTo === "/facility/requests" ? "/facility/requests" : "/facility/home"; }}
             className="text-sm text-gray-500 mb-4"
           >
             ← 戻る

@@ -332,12 +332,12 @@ export default function PerformerFavoritesPage() {
             <button
               onClick={() =>
                 router.push(
-                  "/performer/home"
+                  "/performer/home?menu=other"
                 )
               }
               className="text-sm text-gray-500"
             >
-              ← ホームへ戻る
+              ← マイページに戻る
             </button>
 
             <div className="mt-6">
@@ -376,12 +376,12 @@ export default function PerformerFavoritesPage() {
           <button
             onClick={() =>
               router.push(
-                "/performer/home"
+                "/performer/home?menu=other"
               )
             }
             className="text-sm text-gray-500"
           >
-            ← ホームへ戻る
+            ← マイページに戻る
           </button>
 
           <div className="mt-6">
@@ -425,12 +425,12 @@ export default function PerformerFavoritesPage() {
           <button
             onClick={() =>
               router.push(
-                "/performer/home"
+                "/performer/home?menu=other"
               )
             }
             className="text-sm text-gray-500"
           >
-            ← ホームへ戻る
+            ← マイページに戻る
           </button>
 
           <div className="mt-6">

@@ -83,6 +83,14 @@ export default function LessonListPage() {
   const [offerFilter, setOfferFilter] = useState<OfferFilter>("all");
   const [viewMode, setViewMode] = useState<"" | "mine" | "others">("");
   const [modeInitialized, setModeInitialized] = useState(false);
+  const [returnToMyEvents, setReturnToMyEvents] = useState(false);
+
+  useEffect(() => {
+    setReturnToMyEvents(
+      new URLSearchParams(window.location.search).get("returnTo") ===
+        "/performer/my-events"
+    );
+  }, []);
 
   useEffect(() => {
     const value = new URLSearchParams(window.location.search).get("mode");
@@ -271,7 +279,7 @@ export default function LessonListPage() {
   };
 
   const openDetails = (offer: LessonOffer) => {
-    router.push(`/performer/lesson/${offer.id}`);
+    router.push(`/performer/lesson/${offer.id}${returnToMyEvents ? "?returnTo=%2Fperformer%2Fmy-events" : ""}`);
   };
 
   return (
@@ -280,10 +288,10 @@ export default function LessonListPage() {
         <header className="mb-5">
           <button
             type="button"
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push(returnToMyEvents ? "/performer/my-events" : viewMode === "mine" ? "/performer/home?menu=recruit" : "/performer/home?menu=offers")}
             className="text-sm text-gray-500 mb-4"
           >
-            ← ホームに戻る
+            ← {returnToMyEvents ? "マイイベントに戻る" : viewMode === "mine" ? "募集するに戻る" : "オファーに戻る"}
           </button>
 
           <div className="flex items-start justify-between gap-3">

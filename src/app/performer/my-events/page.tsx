@@ -266,10 +266,10 @@ export default function PerformerMyEventsPage() {
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-4 py-6 text-gray-900">
       <button
-        onClick={() => router.push("/performer/home")}
+        onClick={() => router.push("/performer/home?menu=recruit")}
         className="mb-3 text-sm text-blue-700"
       >
-        ← ホームへ戻る
+        ← 募集するに戻る
       </button>
 
       <h1 className="text-2xl font-bold">🎪 マイイベント</h1>
@@ -325,7 +325,7 @@ export default function PerformerMyEventsPage() {
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-bold">🎤 イベント</h2>
               <button
-                onClick={() => router.push("/performer/live-events")}
+                onClick={() => router.push("/performer/live-events?returnTo=%2Fperformer%2Fmy-events")}
                 className="text-sm text-blue-700"
               >
                 イベントを探す →
@@ -450,7 +450,7 @@ export default function PerformerMyEventsPage() {
                       <button
                         onClick={() =>
                           router.push(
-                            `/performer/matches/${match.id}`
+                            `/performer/matches/${match.id}?returnTo=%2Fperformer%2Fmy-events`
                           )
                         }
                         className="mt-3 text-sm font-semibold text-blue-700"
@@ -468,7 +468,7 @@ export default function PerformerMyEventsPage() {
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-bold">🎹 レッスン履歴</h2>
               <button
-                onClick={() => router.push("/performer/lesson")}
+                onClick={() => router.push("/performer/lesson?returnTo=%2Fperformer%2Fmy-events")}
                 className="text-sm text-blue-700"
               >
                 レッスンを探す →
@@ -536,7 +536,7 @@ export default function PerformerMyEventsPage() {
                       <button
                         onClick={() =>
                           router.push(
-                            `/performer/lesson/${lesson.offer_id}`
+                            `/performer/lesson/${lesson.offer_id}?returnTo=%2Fperformer%2Fmy-events`
                           )
                         }
                         className="mt-3 text-sm font-semibold text-blue-700"

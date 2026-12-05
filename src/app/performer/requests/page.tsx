@@ -356,10 +356,10 @@ export default function PerformerRequestsPage() {
         <div className="mx-auto min-h-screen max-w-md px-4 py-5">
           <button
             type="button"
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=offers")}
             className="py-2 text-sm text-gray-500"
           >
-            ← ホームへ戻る
+            ← オファーに戻る
           </button>
           <h1 className="mt-4 text-2xl font-bold text-gray-900">
             {pageTitle}
@@ -381,10 +381,10 @@ export default function PerformerRequestsPage() {
         <div className="mx-auto min-h-screen max-w-md px-4 py-5">
           <button
             type="button"
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=offers")}
             className="py-2 text-sm text-gray-500"
           >
-            ← ホームへ戻る
+            ← オファーに戻る
           </button>
           <h1 className="mt-4 text-2xl font-bold text-gray-900">
             {pageTitle}
@@ -439,10 +439,10 @@ export default function PerformerRequestsPage() {
         <header>
           <button
             type="button"
-            onClick={() => router.push("/performer/home")}
+            onClick={() => router.push("/performer/home?menu=offers")}
             className="py-2 text-sm text-gray-500"
           >
-            ← ホームへ戻る
+            ← オファーに戻る
           </button>
 
           <div className="mt-4 flex items-start justify-between gap-3">
@@ -1000,10 +1000,10 @@ export default function PerformerRequestsPage() {
 
         <button
           type="button"
-          onClick={() => router.push("/performer/home")}
+          onClick={() => router.push("/performer/home?menu=offers")}
           className="mt-7 w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm font-semibold text-gray-600 shadow-sm"
         >
-          ← ホームへ戻る
+          ← オファーに戻る
         </button>
 
         <p className="pb-4 pt-6 text-center text-xs text-gray-400">

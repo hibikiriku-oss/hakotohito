@@ -176,6 +176,14 @@ export default function PerformerHomePage() {
   const router = useRouter();
 
   const [menu, setMenu] = useState<MenuKey>("home");
+
+  useEffect(() => {
+    const requestedMenu = new URLSearchParams(window.location.search).get("menu");
+    const validMenus: MenuKey[] = ["home", "offers", "matches", "recruit", "other"];
+    if (requestedMenu && validMenus.includes(requestedMenu as MenuKey)) {
+      setMenu(requestedMenu as MenuKey);
+    }
+  }, []);
   const [coinBalance, setCoinBalance] = useState<number | null>(null);
   const [coinLoading, setCoinLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -328,6 +336,9 @@ export default function PerformerHomePage() {
 
   const openMenu = (selected: Exclude<MenuKey, "home">) => {
     setMenu(selected);
+    const url = new URL(window.location.href);
+    url.searchParams.set("menu", selected);
+    window.history.replaceState(null, "", url);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 

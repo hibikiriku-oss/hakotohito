@@ -676,10 +676,10 @@ const performerResponse = await fetch("/api/performers", {
           {view === "menu" && (
             <button
               type="button"
-              onClick={() => router.push("/performer/home")}
+              onClick={() => router.push("/performer/home?menu=other")}
               className="mb-5 text-sm font-bold text-gray-500"
             >
-              ← ホームに戻る
+              ← マイページに戻る
             </button>
           )}
 

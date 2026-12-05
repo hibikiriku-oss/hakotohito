@@ -550,7 +550,7 @@ getOne(member.users)?.display_name ||
       <main className="min-h-screen bg-gray-50">
         <div className="max-w-md mx-auto px-4 py-6">
           <button
-            onClick={() => router.back()}
+            onClick={() => router.push(`/facility/requests/${requestId}`)}
             className="text-sm text-gray-500"
           >
             ← 戻る
@@ -572,7 +572,7 @@ getOne(member.users)?.display_name ||
       <main className="min-h-screen bg-gray-50">
         <div className="max-w-md mx-auto px-4 py-6">
           <button
-            onClick={() => router.back()}
+            onClick={() => router.push(`/facility/requests/${requestId}`)}
             className="text-sm text-gray-500"
           >
             ← 戻る
@@ -597,7 +597,7 @@ getOne(member.users)?.display_name ||
             </button>
 
             <button
-              onClick={() => router.back()}
+              onClick={() => router.push(`/facility/requests/${requestId}`)}
               className="w-full mt-3 bg-white border border-gray-200 text-gray-600 rounded-2xl p-4 font-bold"
             >
               戻る
@@ -617,7 +617,7 @@ getOne(member.users)?.display_name ||
       <div className="max-w-md mx-auto px-4 py-6">
         <header>
           <button
-            onClick={() => router.back()}
+            onClick={() => router.push(`/facility/requests/${requestId}`)}
             className="text-sm text-gray-500"
           >
             ← 案件詳細に戻る
