@@ -1,7 +1,12 @@
+
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import liff from "@line/liff";
+import {
+  getAdminAuthorizationHeaders,
+  recoverAdminLiffAfterUnauthorized,
+  clearAdminLiffUnauthorizedRecovery,
+} from "@/lib/admin-liff-auth";
 
 type Inquiry = {
   id: string;
@@ -61,7 +66,6 @@ function getUser(inquiry: Inquiry) {
 
 export default function AdminInquiriesPage() {
   const [ready, setReady] = useState(false);
-  const [idToken, setIdToken] = useState("");
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [statusFilter, setStatusFilter] = useState("all");
   const [statusDrafts, setStatusDrafts] = useState<
@@ -73,33 +77,54 @@ export default function AdminInquiriesPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const handleUnauthorized = useCallback(() => {
+    const recovered = recoverAdminLiffAfterUnauthorized();
+
+    if (!recovered) {
+      setReady(false);
+      setError(
+        "LINEの本人確認を更新できませんでした。LINEアプリから管理者画面を開き直してください。"
+      );
+    }
+
+    return recovered;
+  }, []);
+
   const loadInquiries = useCallback(
-    async (token: string, status: string) => {
+    async (status: string) => {
       setLoading(true);
       setError("");
       setNotice("");
 
       try {
+        const headers = await getAdminAuthorizationHeaders();
+
         const response = await fetch(
           `/api/admin/inquiries?status=${encodeURIComponent(status)}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers,
             cache: "no-store",
           }
         );
 
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
 
-        if (!response.ok) {
-          setError(data.error || "問い合わせ一覧を取得できませんでした。");
-          setInquiries([]);
+        if (response.status === 401) {
+          handleUnauthorized();
           return;
         }
 
+        if (!response.ok) {
+          throw new Error(
+            data.error || "問い合わせ一覧を取得できませんでした。"
+          );
+        }
+
+        clearAdminLiffUnauthorizedRecovery();
+
         const items: Inquiry[] = data.inquiries ?? [];
         setInquiries(items);
+        setReady(true);
 
         setStatusDrafts((previous) => {
           const next = { ...previous };
@@ -122,66 +147,24 @@ export default function AdminInquiriesPage() {
         });
       } catch (err) {
         console.error("問い合わせ一覧取得エラー:", err);
-        setError("通信エラーが発生しました。");
-        setInquiries([]);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "問い合わせ一覧を取得できませんでした。"
+        );
       } finally {
         setLoading(false);
       }
     },
-    []
+    [handleUnauthorized]
   );
 
   useEffect(() => {
-    async function initialize() {
-      try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-
-        if (!liffId) {
-          throw new Error("LINEの設定が見つかりません。");
-        }
-
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
-
-        if (!liff.isLoggedIn()) {
-          liff.login({ redirectUri: window.location.href });
-          return;
-        }
-
-        const token = liff.getIDToken();
-
-        if (!token) {
-          setError(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
-          );
-          setLoading(false);
-          return;
-        }
-
-        setIdToken(token);
-        setReady(true);
-      } catch (err) {
-        console.error("管理者問い合わせ画面の初期化エラー:", err);
-        setError(
-          "LINEの初期化に失敗しました。画面を開き直してください。"
-        );
-        setLoading(false);
-      }
-    }
-
-    void initialize();
-  }, []);
-
-  useEffect(() => {
-    if (ready && idToken) {
-      void loadInquiries(idToken, statusFilter);
-    }
-  }, [ready, idToken, statusFilter, loadInquiries]);
+    void loadInquiries(statusFilter);
+  }, [loadInquiries, statusFilter]);
 
   async function saveInquiry(inquiry: Inquiry) {
-    if (!idToken || savingId) {
+    if (!ready || savingId) {
       return;
     }
 
@@ -198,27 +181,40 @@ export default function AdminInquiriesPage() {
     setNotice("");
 
     try {
+      const headers = await getAdminAuthorizationHeaders();
+
       const response = await fetch(
         `/api/admin/inquiries/${encodeURIComponent(inquiry.id)}`,
         {
           method: "PATCH",
           headers: {
-            Authorization: `Bearer ${idToken}`,
+            ...headers,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
             status,
             adminReply,
           }),
+          cache: "no-store",
         }
       );
 
-      const data: InquiryUpdateResponse = await response.json();
+      const data: InquiryUpdateResponse = await response
+        .json()
+        .catch(() => ({}));
 
-      if (!response.ok || !data.inquiry) {
-        setError(data.error || "問い合わせを保存できませんでした。");
+      if (response.status === 401) {
+        handleUnauthorized();
         return;
       }
+
+      if (!response.ok || !data.inquiry) {
+        throw new Error(
+          data.error || "問い合わせを保存できませんでした。"
+        );
+      }
+
+      clearAdminLiffUnauthorizedRecovery();
 
       const updated = data.inquiry;
 
@@ -249,7 +245,11 @@ export default function AdminInquiriesPage() {
       setNotice(`「${inquiry.subject}」を保存しました。`);
     } catch (err) {
       console.error("問い合わせ更新エラー:", err);
-      setError("通信エラーが発生しました。もう一度お試しください。");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "問い合わせを保存できませんでした。"
+      );
     } finally {
       setSavingId("");
     }
@@ -452,7 +452,7 @@ export default function AdminInquiriesPage() {
                     <button
                       type="button"
                       onClick={() => void saveInquiry(inquiry)}
-                      disabled={Boolean(savingId) || !idToken}
+                      disabled={Boolean(savingId) || !ready}
                       className="mt-3 w-full rounded-xl bg-blue-600 p-3 font-bold text-white disabled:opacity-50"
                     >
                       {isSaving ? "保存中…" : "返信・対応状況を保存"}
@@ -466,12 +466,8 @@ export default function AdminInquiriesPage() {
 
         <button
           type="button"
-          onClick={() => {
-            if (idToken) {
-              void loadInquiries(idToken, statusFilter);
-            }
-          }}
-          disabled={loading || !idToken || Boolean(savingId)}
+          onClick={() => void loadInquiries(statusFilter)}
+          disabled={loading || Boolean(savingId)}
           className="mt-6 w-full rounded-xl border bg-white p-3 font-bold disabled:opacity-50"
         >
           再読み込み

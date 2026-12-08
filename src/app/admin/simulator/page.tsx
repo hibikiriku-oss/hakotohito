@@ -1,7 +1,12 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
-import liff from "@line/liff";
+import {
+  getAdminAuthorizationHeaders,
+  recoverAdminLiffAfterUnauthorized,
+  clearAdminLiffUnauthorizedRecovery,
+} from "@/lib/admin-liff-auth";
 
 type UserType = "performer" | "facility";
 type AccountStatus = "unregistered" | "active" | "withdrawn";
@@ -38,53 +43,76 @@ export default function AdminSimulatorPage() {
   const [userType, setUserType] = useState<UserType>("performer");
   const [accounts, setAccounts] = useState(initialAccounts);
   const [message, setMessage] = useState("");
-  const [showRegistrationPreview, setShowRegistrationPreview] = useState(false);
+  const [showRegistrationPreview, setShowRegistrationPreview] =
+    useState(false);
+
 
   useEffect(() => {
     let cancelled = false;
+    let redirecting = false;
 
     async function authenticate() {
       try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-        if (!liffId) throw new Error("LIFF IDが設定されていません");
+        const headers = await getAdminAuthorizationHeaders();
 
-        await liff.init({ liffId });
-
-        if (!liff.isLoggedIn()) {
-          liff.login({
-            redirectUri: `${window.location.origin}/admin/simulator`,
-          });
-          return;
-        }
-
-        const idToken = liff.getIDToken();
-        if (!idToken) throw new Error("LINE本人確認情報を取得できません");
+        if (cancelled) return;
 
         const response = await fetch("/api/admin/simulator", {
-          headers: { Authorization: `Bearer ${idToken}` },
+          headers,
           cache: "no-store",
         });
 
-        if (!response.ok) {
-          throw new Error("管理者権限を確認できません");
+        const data = await response.json().catch(() => ({}));
+
+        if (cancelled) return;
+
+        if (response.status === 401) {
+          const recovered = recoverAdminLiffAfterUnauthorized();
+
+          if (recovered) {
+            redirecting = true;
+            return;
+          }
+
+          setAuthorized(false);
+          setError(
+            "LINEの本人確認を更新できませんでした。LINEアプリから管理者画面を開き直してください。"
+          );
+          return;
         }
 
-        if (!cancelled) setAuthorized(true);
+        if (!response.ok) {
+          throw new Error(
+            data.error || "管理者権限を確認できません。"
+          );
+        }
+
+        clearAdminLiffUnauthorizedRecovery();
+        setAuthorized(true);
+        setError("");
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "認証エラー");
+          setAuthorized(false);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "管理者認証に失敗しました。"
+          );
         }
       } finally {
-        if (!cancelled) setChecking(false);
+        if (!cancelled && !redirecting) {
+          setChecking(false);
+        }
       }
     }
 
-    authenticate();
+    void authenticate();
 
     return () => {
       cancelled = true;
     };
   }, []);
+
 
   const current = accounts[userType];
 
@@ -104,7 +132,9 @@ export default function AdminSimulatorPage() {
 
     const firstRegistration = current.registrationCount === 0;
     const coins = firstRegistration
-      ? userType === "performer" ? 100 : 300
+      ? userType === "performer"
+        ? 100
+        : 300
       : 0;
 
     updateAccount(
@@ -145,7 +175,11 @@ export default function AdminSimulatorPage() {
   };
 
   if (checking) {
-    return <main className="p-6">管理者権限を確認しています…</main>;
+    return (
+      <main className="p-6">
+        LINEとの接続・管理者権限を確認しています…
+      </main>
+    );
   }
 
   if (!authorized) {
@@ -154,7 +188,11 @@ export default function AdminSimulatorPage() {
         <h1 className="text-xl font-bold text-red-600">
           管理者専用ページ
         </h1>
-        <p className="mt-3">{error || "アクセスできません。"}</p>
+
+        <p className="mt-3 whitespace-pre-wrap">
+          {error || "アクセスできません。"}
+        </p>
+
         <a className="underline mt-4 inline-block" href="/admin/coins">
           管理者メニューへ戻る
         </a>
@@ -174,7 +212,9 @@ export default function AdminSimulatorPage() {
         </h1>
 
         <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
-          <p className="font-bold text-amber-900">テスト専用モード</p>
+          <p className="font-bold text-amber-900">
+            テスト専用モード
+          </p>
           <p className="text-sm text-amber-800 mt-1">
             操作は画面内だけで完結します。本番ユーザー、DB、コイン残高、
             LINE通知、決済には影響しません。再読み込みすると初期化されます。
@@ -188,18 +228,23 @@ export default function AdminSimulatorPage() {
               setMessage("");
             }}
             className={`rounded-xl p-4 border font-bold ${
-              userType === "performer" ? "bg-black text-white" : "bg-white"
+              userType === "performer"
+                ? "bg-black text-white"
+                : "bg-white"
             }`}
           >
             🎸 演奏者
           </button>
+
           <button
             onClick={() => {
               setUserType("facility");
               setMessage("");
             }}
             className={`rounded-xl p-4 border font-bold ${
-              userType === "facility" ? "bg-black text-white" : "bg-white"
+              userType === "facility"
+                ? "bg-black text-white"
+                : "bg-white"
             }`}
           >
             🏢 施設
@@ -208,7 +253,8 @@ export default function AdminSimulatorPage() {
 
         <section className="bg-white rounded-2xl border p-5 mt-5">
           <h2 className="font-bold text-lg">
-            {userType === "performer" ? "演奏者" : "施設"}テストアカウント
+            {userType === "performer" ? "演奏者" : "施設"}
+            テストアカウント
           </h2>
 
           <div className="mt-4 space-y-3 text-sm">
@@ -216,6 +262,7 @@ export default function AdminSimulatorPage() {
               <span className="text-gray-500">アカウント名</span>
               <strong>{current.name}</strong>
             </div>
+
             <div className="flex justify-between">
               <span className="text-gray-500">登録状態</span>
               <strong>
@@ -226,18 +273,24 @@ export default function AdminSimulatorPage() {
                     : "退会済み"}
               </strong>
             </div>
+
             <div className="flex justify-between">
               <span className="text-gray-500">登録回数</span>
               <strong>{current.registrationCount}回</strong>
             </div>
+
             <div className="flex justify-between">
               <span className="text-gray-500">コイン残高</span>
-              <strong className="text-lg">{current.coinBalance} コイン</strong>
+              <strong className="text-lg">
+                {current.coinBalance} コイン
+              </strong>
             </div>
           </div>
 
           <button
-            onClick={() => setShowRegistrationPreview((value) => !value)}
+            onClick={() =>
+              setShowRegistrationPreview((value) => !value)
+            }
             className="w-full mt-6 rounded-xl border border-blue-300 bg-blue-50 p-3 font-bold text-blue-900"
           >
             {showRegistrationPreview
@@ -289,35 +342,58 @@ export default function AdminSimulatorPage() {
               <div className="mt-4 space-y-4">
                 <label className="block text-sm font-bold">
                   お名前
-                  <input disabled placeholder="お名前を入力" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="お名前を入力"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <div className="text-sm font-bold">
                   プロフィール画像
                   <div className="mt-2 flex gap-2">
-                    <button disabled className="rounded-lg border p-3 text-sm">LINE画像</button>
-                    <button disabled className="rounded-lg border p-3 text-sm">絵文字</button>
+                    <button disabled className="rounded-lg border p-3 text-sm">
+                      LINE画像
+                    </button>
+                    <button disabled className="rounded-lg border p-3 text-sm">
+                      絵文字
+                    </button>
                   </div>
                 </div>
 
                 <label className="block text-sm font-bold">
                   活動地域
-                  <input disabled placeholder="例：三重県桑名市" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="例：三重県桑名市"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <label className="block text-sm font-bold">
                   担当楽器
-                  <input disabled placeholder="楽器を選択" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="楽器を選択"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <label className="block text-sm font-bold">
                   演奏ジャンル
-                  <input disabled placeholder="ジャンルを選択" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="ジャンルを選択"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <label className="block text-sm font-bold">
                   演奏レベル
-                  <select disabled className="mt-1 w-full rounded-lg border p-3 font-normal">
+                  <select
+                    disabled
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  >
                     <option>初心者</option>
                     <option>アマチュア</option>
                     <option>プロ</option>
@@ -326,27 +402,43 @@ export default function AdminSimulatorPage() {
 
                 <label className="block text-sm font-bold">
                   自己紹介
-                  <textarea disabled placeholder="自己紹介を入力" className="mt-1 w-full rounded-lg border p-3 font-normal" rows={4} />
+                  <textarea
+                    disabled
+                    placeholder="自己紹介を入力"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                    rows={4}
+                  />
                 </label>
               </div>
             ) : (
               <div className="mt-4 space-y-4">
                 <label className="block text-sm font-bold">
                   施設名
-                  <input disabled placeholder="施設名を入力" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="施設名を入力"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <div className="text-sm font-bold">
                   プロフィール画像
                   <div className="mt-2 flex gap-2">
-                    <button disabled className="rounded-lg border p-3 text-sm">LINE画像</button>
-                    <button disabled className="rounded-lg border p-3 text-sm">絵文字</button>
+                    <button disabled className="rounded-lg border p-3 text-sm">
+                      LINE画像
+                    </button>
+                    <button disabled className="rounded-lg border p-3 text-sm">
+                      絵文字
+                    </button>
                   </div>
                 </div>
 
                 <label className="block text-sm font-bold">
                   施設の種類
-                  <select disabled className="mt-1 w-full rounded-lg border p-3 font-normal">
+                  <select
+                    disabled
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  >
                     <option>高齢者施設</option>
                     <option>介護施設</option>
                     <option>病院</option>
@@ -360,12 +452,21 @@ export default function AdminSimulatorPage() {
 
                 <label className="block text-sm font-bold">
                   住所
-                  <input disabled placeholder="住所を入力" className="mt-1 w-full rounded-lg border p-3 font-normal" />
+                  <input
+                    disabled
+                    placeholder="住所を入力"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                  />
                 </label>
 
                 <label className="block text-sm font-bold">
                   施設紹介
-                  <textarea disabled placeholder="施設の紹介を入力" className="mt-1 w-full rounded-lg border p-3 font-normal" rows={4} />
+                  <textarea
+                    disabled
+                    placeholder="施設の紹介を入力"
+                    className="mt-1 w-full rounded-lg border p-3 font-normal"
+                    rows={4}
+                  />
                 </label>
               </div>
             )}

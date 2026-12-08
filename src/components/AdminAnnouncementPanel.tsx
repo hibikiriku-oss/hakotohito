@@ -1,6 +1,12 @@
+
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  getAdminAuthorizationHeaders,
+  recoverAdminLiffAfterUnauthorized,
+  clearAdminLiffUnauthorizedRecovery,
+} from "@/lib/admin-liff-auth";
 
 type Announcement = {
   message: string;
@@ -16,8 +22,31 @@ type ApiResponse = {
   announcement?: Announcement;
 };
 
+async function adminFetch(url: string, init: RequestInit = {}) {
+  const authHeaders = await getAdminAuthorizationHeaders();
+  const headers = new Headers(init.headers);
+
+  for (const [key, value] of Object.entries(authHeaders)) {
+    headers.set(key, value);
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers,
+    cache: init.cache ?? "no-store",
+  });
+
+  if (response.status === 401) {
+    recoverAdminLiffAfterUnauthorized();
+  } else if (response.ok) {
+    clearAdminLiffUnauthorizedRecovery();
+  }
+
+  return response;
+}
+
 export default function AdminAnnouncementPanel({
-  token,
+  token: _token,
 }: {
   token: string;
 }) {
@@ -30,23 +59,13 @@ export default function AdminAnnouncementPanel({
   const [notice, setNotice] = useState("");
 
   const loadAnnouncement = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      setError("LINEの本人確認情報を取得できません。");
-      return;
-    }
-
     setLoading(true);
     setError("");
     setNotice("");
 
     try {
-      const response = await fetch("/api/admin/announcements", {
+      const response = await adminFetch("/api/admin/announcements", {
         method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        cache: "no-store",
       });
 
       const data: ApiResponse = await response.json();
@@ -69,14 +88,14 @@ export default function AdminAnnouncementPanel({
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     void loadAnnouncement();
   }, [loadAnnouncement]);
 
   async function saveAnnouncement() {
-    if (!token || saving) return;
+    if (saving) return;
 
     const trimmedMessage = message.trim();
 
@@ -103,10 +122,9 @@ export default function AdminAnnouncementPanel({
     setNotice("");
 
     try {
-      const response = await fetch("/api/admin/announcements", {
+      const response = await adminFetch("/api/admin/announcements", {
         method: "PUT",
         headers: {
-          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({

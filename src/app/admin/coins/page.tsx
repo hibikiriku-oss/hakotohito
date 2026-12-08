@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import liff from "@line/liff";
+import {
+  getAdminAuthorizationHeaders,
+  recoverAdminLiffAfterUnauthorized,
+  clearAdminLiffUnauthorizedRecovery,
+} from "@/lib/admin-liff-auth";
 import AdminAnnouncementPanel from "@/components/AdminAnnouncementPanel";
 import AdminDisputesPanel from "@/components/AdminDisputesPanel";
 import AdminPaymentSettingsPanel from "@/components/AdminPaymentSettingsPanel";
@@ -100,8 +104,46 @@ export default function AdminCoinsPage() {
   const [savingId, setSavingId] = useState("");
   const [inquiryLoading, setInquiryLoading] = useState(false);
   const [inquiriesLoaded, setInquiriesLoaded] = useState(false);
-  const [proxyStarting, setProxyStarting] = useState<"facility" | "performer" | null>(null);
+  const [proxyStarting, setProxyStarting] = useState<
+    "facility" | "performer" | null
+  >(null);
   const [switchingAccount, setSwitchingAccount] = useState(false);
+
+  /**
+   * 401の場合だけ、LIFFの再初期化を1回試みる。
+   * 403などの権限エラーでは再ログインを行わない。
+   */
+  const handleUnauthorized = useCallback(() => {
+    const recovered = recoverAdminLiffAfterUnauthorized();
+
+    if (recovered) {
+      return true;
+    }
+
+    setIdToken("");
+    setAuthorized(false);
+    setError(
+      "LINEの本人確認の有効期限が切れています。LINEアプリから管理者画面を開き直してください。"
+    );
+
+    return false;
+  }, []);
+
+  /**
+   * APIリクエストごとにLIFF SDKから現在のIDトークンを取得する。
+   * React stateに保存した古いトークンは認証には使用しない。
+   */
+  const getAuthorizationHeaders = useCallback(async () => {
+    const headers = await getAdminAuthorizationHeaders();
+    const token = headers.Authorization?.replace(/^Bearer\s+/i, "");
+
+    if (!token) {
+      throw new Error("LINEの本人確認情報を取得できません。");
+    }
+
+    setIdToken(token);
+    return headers;
+  }, []);
 
   const switchOwnAccountToFacility = async () => {
     if (!idToken || switchingAccount) return;
@@ -112,96 +154,142 @@ export default function AdminCoinsPage() {
         "切り替え後は施設プロフィール登録へ進みます。管理者権限は維持されます。\n\n" +
         "実行してよろしいですか？"
     );
+
     if (!confirmed) return;
 
     setSwitchingAccount(true);
     setError("");
     setNotice("");
+
     try {
-      const token = liff.getIDToken() || idToken;
-      const response = await fetch("/api/admin/account/switch-to-facility", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
+      const headers = await getAuthorizationHeaders();
+
+      const response = await fetch(
+        "/api/admin/account/switch-to-facility",
+        {
+          method: "POST",
+          headers,
+          cache: "no-store",
+        }
+      );
+
       const data = await response.json().catch(() => ({}));
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
 
       if (!response.ok || data.success !== true) {
         const blockers = Array.isArray(data.blockers)
-          ? data.blockers.filter((item: unknown) => typeof item === "string")
+          ? data.blockers.filter(
+              (item: unknown) => typeof item === "string"
+            )
           : [];
-        const blockerText = blockers.length > 0
-          ? `\n\n切り替えを停止した項目：\n・${blockers.join("\n・")}`
-          : "";
-        throw new Error(`${data.error || "アカウントの切り替えに失敗しました。"}${blockerText}`);
+
+        const blockerText =
+          blockers.length > 0
+            ? `\n\n切り替えを停止した項目：\n・${blockers.join("\n・")}`
+            : "";
+
+        throw new Error(
+          `${data.error || "アカウントの切り替えに失敗しました。"}${blockerText}`
+        );
       }
 
-      window.alert("施設アカウントへ切り替えました。施設プロフィールを登録してください。");
+      window.alert(
+        "施設アカウントへ切り替えました。施設プロフィールを登録してください。"
+      );
+
       window.location.assign("/facility");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "アカウントの切り替えに失敗しました。");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "アカウントの切り替えに失敗しました。"
+      );
+    } finally {
       setSwitchingAccount(false);
     }
   };
 
-  const startProxyOperation = async (role: "facility" | "performer") => {
+  const startProxyOperation = async (
+    role: "facility" | "performer"
+  ) => {
     if (!idToken || proxyStarting) return;
+
     setProxyStarting(role);
     setError("");
     setNotice("");
+
     try {
+      const headers = await getAuthorizationHeaders();
+
       const response = await fetch("/api/proxy-operation/start", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${idToken}`,
+          ...headers,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ role }),
         cache: "no-store",
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "代理操作を開始できませんでした。");
+
+      const data = await response.json().catch(() => ({}));
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
       }
-      if (typeof data.redirectTo !== "string" ||
-          !["/facility/home", "/performer/home"].includes(data.redirectTo)) {
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "代理操作を開始できませんでした。"
+        );
+      }
+
+      if (
+        typeof data.redirectTo !== "string" ||
+        !["/facility/home", "/performer/home"].includes(data.redirectTo)
+      ) {
         throw new Error("遷移先の応答が正しくありません。");
       }
+
       window.location.assign(data.redirectTo);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "代理操作を開始できませんでした。");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "代理操作を開始できませんでした。"
+      );
+    } finally {
       setProxyStarting(null);
     }
   };
 
-  const getAuthorizationHeaders = useCallback(() => {
-    const token = liff.getIDToken();
-
-    if (!token) {
-      throw new Error(
-        "LINEの本人確認情報を取得できません。LINEに再ログインしてください。"
-      );
-    }
-
-    setIdToken(token);
-    return { Authorization: `Bearer ${token}` };
-  }, []);
-
   const loadInquiries = useCallback(
-    async (token: string, status: string) => {
+    async (status: string) => {
       setInquiryLoading(true);
       setError("");
       setNotice("");
 
       try {
+        const headers = await getAuthorizationHeaders();
+
         const response = await fetch(
           `/api/admin/inquiries?status=${encodeURIComponent(status)}`,
           {
-            headers: { Authorization: `Bearer ${token}` },
+            headers,
             cache: "no-store",
           }
         );
-        const data = await response.json();
+
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 401) {
+          handleUnauthorized();
+          return;
+        }
 
         if (!response.ok) {
           throw new Error(
@@ -210,33 +298,45 @@ export default function AdminCoinsPage() {
         }
 
         const items: Inquiry[] = data.inquiries ?? [];
+
         setInquiries(items);
+
         setStatusDrafts((previous) => {
           const next = { ...previous };
-          for (const inquiry of items) next[inquiry.id] = inquiry.status;
+
+          for (const inquiry of items) {
+            next[inquiry.id] = inquiry.status;
+          }
+
           return next;
         });
+
         setReplyDrafts((previous) => {
           const next = { ...previous };
+
           for (const inquiry of items) {
             next[inquiry.id] = inquiry.admin_reply ?? "";
           }
+
           return next;
         });
+
         setInquiriesLoaded(true);
       } catch (err) {
         console.error("問い合わせ一覧取得エラー:", err);
+
         setError(
           err instanceof Error
             ? err.message
             : "問い合わせ一覧を取得できませんでした。"
         );
+
         setInquiries([]);
       } finally {
         setInquiryLoading(false);
       }
     },
-    []
+    [getAuthorizationHeaders, handleUnauthorized]
   );
 
   useEffect(() => {
@@ -244,73 +344,62 @@ export default function AdminCoinsPage() {
 
     async function initialize() {
       try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-        if (!liffId) {
-          throw new Error("NEXT_PUBLIC_LIFF_ID が設定されていません。");
-        }
+        const headers = await getAuthorizationHeaders();
 
-        await liff.init({ liffId, withLoginOnExternalBrowser: true });
+        if (!active) return;
 
-        if (!liff.isLoggedIn()) {
-          liff.login({ redirectUri: window.location.href });
+        const response = await fetch("/api/admin/users", {
+          headers,
+          cache: "no-store",
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 401) {
+          handleUnauthorized();
           return;
         }
 
-        const token = liff.getIDToken();
-        if (!token) {
+        if (!response.ok) {
           throw new Error(
-            "LINEの本人確認情報を取得できません。再ログインしてください。"
+            data.error || "管理者権限を確認できませんでした。"
           );
         }
+
         if (!active) return;
 
-        setIdToken(token);
-        const response = await fetch("/api/admin/users", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        const data = await response.json();
-
-        if (!response.ok) {
-          const message =
-            data.error || "管理者権限を確認できませんでした。";
-
-          if (
-            response.status === 401 &&
-            message.includes("本人確認に失敗")
-          ) {
-            liff.logout();
-            liff.login({ redirectUri: window.location.href });
-            return;
-          }
-
-          throw new Error(message);
-        }
-        if (!active) return;
+        clearAdminLiffUnauthorizedRecovery();
 
         setUsers(data.users ?? []);
         setAuthorized(true);
+        setError("");
       } catch (err) {
         if (!active) return;
+
         setError(
-          err instanceof Error ? err.message : "管理者画面を開けませんでした。"
+          err instanceof Error
+            ? err.message
+            : "管理者画面を開けませんでした。"
         );
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     }
 
     void initialize();
+
     return () => {
       active = false;
     };
-  }, []);
+  }, [getAuthorizationHeaders, handleUnauthorized]);
 
   useEffect(() => {
-    if (authorized && idToken) {
-      void loadInquiries(idToken, statusFilter);
+    if (authorized) {
+      void loadInquiries(statusFilter);
     }
-  }, [authorized, idToken, statusFilter, loadInquiries]);
+  }, [authorized, statusFilter, loadInquiries]);
 
   const searchUsers = async () => {
     setSearching(true);
@@ -319,22 +408,41 @@ export default function AdminCoinsPage() {
     setSelectedUser(null);
 
     try {
-      const headers = getAuthorizationHeaders();
-      const params = new URLSearchParams();
-      if (keyword.trim()) params.set("q", keyword.trim());
+      const headers = await getAuthorizationHeaders();
 
-      const response = await fetch(`/api/admin/users?${params.toString()}`, {
-        headers,
-        cache: "no-store",
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "ユーザー検索に失敗しました。");
+      const params = new URLSearchParams();
+
+      if (keyword.trim()) {
+        params.set("q", keyword.trim());
       }
+
+      const response = await fetch(
+        `/api/admin/users?${params.toString()}`,
+        {
+          headers,
+          cache: "no-store",
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "ユーザー検索に失敗しました。"
+        );
+      }
+
       setUsers(data.users ?? []);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "ユーザー検索に失敗しました。"
+        err instanceof Error
+          ? err.message
+          : "ユーザー検索に失敗しました。"
       );
     } finally {
       setSearching(false);
@@ -349,14 +457,18 @@ export default function AdminCoinsPage() {
 
     const parsedAmount = Number(amount);
     const trimmedDescription = description.trim();
+
     if (
       !Number.isSafeInteger(parsedAmount) ||
       parsedAmount <= 0 ||
       parsedAmount > 1000000
     ) {
-      setError("付与コイン数は1〜1,000,000の整数で入力してください。");
+      setError(
+        "付与コイン数は1〜1,000,000の整数で入力してください。"
+      );
       return;
     }
+
     if (!trimmedDescription || trimmedDescription.length > 200) {
       setError("付与理由を1〜200文字で入力してください。");
       return;
@@ -368,18 +480,24 @@ export default function AdminCoinsPage() {
         `理由：${trimmedDescription}\n\n` +
         "この操作を実行しますか？"
     );
+
     if (!confirmed) return;
 
     setGranting(true);
     setError("");
     setNotice("");
+
     const idempotencyKey = `admin-grant-${crypto.randomUUID()}`;
 
     try {
-      const headers = getAuthorizationHeaders();
+      const headers = await getAuthorizationHeaders();
+
       const response = await fetch("/api/admin/coins", {
         method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           userId: selectedUser.id,
           amount: parsedAmount,
@@ -387,9 +505,18 @@ export default function AdminCoinsPage() {
           idempotencyKey,
         }),
       });
-      const data = await response.json();
+
+      const data = await response.json().catch(() => ({}));
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
       if (!response.ok) {
-        throw new Error(data.error || "コイン付与に失敗しました。");
+        throw new Error(
+          data.error || "コイン付与に失敗しました。"
+        );
       }
 
       setNotice(
@@ -397,34 +524,63 @@ export default function AdminCoinsPage() {
           ` ${data.amount.toLocaleString()} コインを付与しました。` +
           ` 現在の残高：${data.balanceAfter.toLocaleString()} コイン`
       );
+
       setDescription("");
 
-      const searchHeaders = getAuthorizationHeaders();
+      const searchHeaders = await getAuthorizationHeaders();
+
       const params = new URLSearchParams();
-      if (keyword.trim()) params.set("q", keyword.trim());
+
+      if (keyword.trim()) {
+        params.set("q", keyword.trim());
+      }
+
       const refreshResponse = await fetch(
         `/api/admin/users?${params.toString()}`,
-        { headers: searchHeaders, cache: "no-store" }
+        {
+          headers: searchHeaders,
+          cache: "no-store",
+        }
       );
-      const refreshData = await refreshResponse.json();
+
+      if (refreshResponse.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
+      const refreshData = await refreshResponse
+        .json()
+        .catch(() => ({}));
 
       if (refreshResponse.ok) {
-        const refreshedUsers: AdminUser[] = refreshData.users ?? [];
+        const refreshedUsers: AdminUser[] =
+          refreshData.users ?? [];
+
         setUsers(refreshedUsers);
+
         const refreshedSelected = refreshedUsers.find(
           (user) => user.id === selectedUser.id
         );
+
         if (refreshedSelected) {
           setSelectedUser(refreshedSelected);
         } else {
-          setSelectedUser({ ...selectedUser, coinBalance: data.balanceAfter });
+          setSelectedUser({
+            ...selectedUser,
+            coinBalance: data.balanceAfter,
+          });
         }
       } else {
-        setSelectedUser({ ...selectedUser, coinBalance: data.balanceAfter });
+        setSelectedUser({
+          ...selectedUser,
+          coinBalance: data.balanceAfter,
+        });
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "コイン付与に失敗しました。"
+        err instanceof Error
+          ? err.message
+          : "コイン付与に失敗しました。"
       );
     } finally {
       setGranting(false);
@@ -434,8 +590,12 @@ export default function AdminCoinsPage() {
   async function saveInquiry(inquiry: Inquiry) {
     if (!idToken || savingId) return;
 
-    const status = statusDrafts[inquiry.id] ?? inquiry.status;
-    const adminReply = replyDrafts[inquiry.id] ?? "";
+    const status =
+      statusDrafts[inquiry.id] ?? inquiry.status;
+
+    const adminReply =
+      replyDrafts[inquiry.id] ?? "";
+
     if (adminReply.length > 5000) {
       setError("返信は5000文字以内で入力してください。");
       return;
@@ -444,24 +604,42 @@ export default function AdminCoinsPage() {
     setSavingId(inquiry.id);
     setError("");
     setNotice("");
+
     try {
+      const headers = await getAuthorizationHeaders();
+
       const response = await fetch(
         `/api/admin/inquiries/${encodeURIComponent(inquiry.id)}`,
         {
           method: "PATCH",
           headers: {
-            Authorization: `Bearer ${idToken}`,
+            ...headers,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ status, adminReply }),
+          body: JSON.stringify({
+            status,
+            adminReply,
+          }),
         }
       );
-      const data: InquiryUpdateResponse = await response.json();
+
+      const data: InquiryUpdateResponse = await response
+        .json()
+        .catch(() => ({}));
+
+      if (response.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+
       if (!response.ok || !data.inquiry) {
-        throw new Error(data.error || "問い合わせを保存できませんでした。");
+        throw new Error(
+          data.error || "問い合わせを保存できませんでした。"
+        );
       }
 
       const updated = data.inquiry;
+
       setInquiries((previous) =>
         previous.map((item) =>
           item.id === inquiry.id
@@ -475,17 +653,21 @@ export default function AdminCoinsPage() {
             : item
         )
       );
+
       setStatusDrafts((previous) => ({
         ...previous,
         [inquiry.id]: updated.status,
       }));
+
       setReplyDrafts((previous) => ({
         ...previous,
         [inquiry.id]: updated.admin_reply ?? "",
       }));
+
       setNotice(`「${inquiry.subject}」を保存しました。`);
     } catch (err) {
       console.error("問い合わせ更新エラー:", err);
+
       setError(
         err instanceof Error
           ? err.message
@@ -508,10 +690,17 @@ export default function AdminCoinsPage() {
     return (
       <main className="min-h-screen bg-gray-50 p-6">
         <div className="mx-auto max-w-lg rounded-2xl bg-white p-6 shadow-sm">
-          <h1 className="mb-3 text-xl font-bold">管理者画面を開けません</h1>
-          <p role="alert" className="whitespace-pre-wrap text-sm text-red-600">
+          <h1 className="mb-3 text-xl font-bold">
+            管理者画面を開けません
+          </h1>
+
+          <p
+            role="alert"
+            className="whitespace-pre-wrap text-sm text-red-600"
+          >
             {error || "管理者権限がありません。"}
           </p>
+
           <p className="mt-4 text-sm text-gray-500">
             管理者として登録されたLINEアカウントで開いているか確認してください。
           </p>
@@ -524,11 +713,18 @@ export default function AdminCoinsPage() {
     <main className="min-h-screen bg-gray-50 p-4 sm:p-6">
       <div className="mx-auto max-w-3xl">
         <header className="mb-6">
-          <p className="text-sm text-gray-500">ADMINISTRATION</p>
-          <h1 className="mt-1 text-2xl font-bold">管理者メニュー</h1>
+          <p className="text-sm text-gray-500">
+            ADMINISTRATION
+          </p>
+
+          <h1 className="mt-1 text-2xl font-bold">
+            管理者メニュー
+          </h1>
+
           <p className="mt-2 text-sm text-gray-600">
             コイン付与、問い合わせ、消費コイン設定、お知らせ、異議申し立てを管理できます。
           </p>
+
           <div className="mt-4 flex flex-wrap gap-3">
             <a
               href="/admin/approvals"
@@ -536,35 +732,49 @@ export default function AdminCoinsPage() {
             >
               新規登録の承認待ちを確認
             </a>
+
             <a
               href="/admin/simulator"
               className="inline-flex rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900"
             >
               登録・退会シミュレーター
             </a>
+
             <button
               type="button"
               onClick={() => void startProxyOperation("facility")}
               disabled={!idToken || proxyStarting !== null}
               className="inline-flex rounded-xl bg-blue-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
             >
-              {proxyStarting === "facility" ? "開始中..." : "施設アカウントで操作"}
+              {proxyStarting === "facility"
+                ? "開始中..."
+                : "施設アカウントで操作"}
             </button>
+
             <button
               type="button"
               onClick={() => void startProxyOperation("performer")}
               disabled={!idToken || proxyStarting !== null}
               className="inline-flex rounded-xl bg-indigo-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
             >
-              {proxyStarting === "performer" ? "開始中..." : "演奏者アカウントで操作"}
+              {proxyStarting === "performer"
+                ? "開始中..."
+                : "演奏者アカウントで操作"}
             </button>
+
             <button
               type="button"
               onClick={() => void switchOwnAccountToFacility()}
-              disabled={!idToken || switchingAccount || proxyStarting !== null}
+              disabled={
+                !idToken ||
+                switchingAccount ||
+                proxyStarting !== null
+              }
               className="inline-flex rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 disabled:opacity-50"
             >
-              {switchingAccount ? "切り替え中..." : "管理者自身を施設アカウントへ切り替え"}
+              {switchingAccount
+                ? "切り替え中..."
+                : "管理者自身を施設アカウントへ切り替え"}
             </button>
           </div>
         </header>
@@ -600,8 +810,9 @@ export default function AdminCoinsPage() {
               setActiveTab("inquiries");
               setError("");
               setNotice("");
-              if (!inquiriesLoaded && idToken) {
-                void loadInquiries(idToken, statusFilter);
+
+              if (!inquiriesLoaded) {
+                void loadInquiries(statusFilter);
               }
             }}
             className={`rounded-xl px-2 py-3 text-sm font-bold ${
@@ -715,7 +926,10 @@ export default function AdminCoinsPage() {
         ) : activeTab === "coins" ? (
           <>
             <section className="mb-5 rounded-2xl bg-white p-5 shadow-sm">
-              <h2 className="mb-3 font-bold">1. ユーザーを検索</h2>
+              <h2 className="mb-3 font-bold">
+                1. ユーザーを検索
+              </h2>
+
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -725,11 +939,14 @@ export default function AdminCoinsPage() {
               >
                 <input
                   value={keyword}
-                  onChange={(event) => setKeyword(event.target.value)}
+                  onChange={(event) =>
+                    setKeyword(event.target.value)
+                  }
                   maxLength={100}
                   placeholder="LINEの表示名で検索（空欄で全件）"
                   className="min-w-0 flex-1 rounded-xl border p-3"
                 />
+
                 <button
                   type="submit"
                   disabled={searching}
@@ -738,9 +955,11 @@ export default function AdminCoinsPage() {
                   {searching ? "検索中…" : "検索"}
                 </button>
               </form>
+
               <p className="mt-2 text-xs text-gray-500">
                 最大50件を表示します。
               </p>
+
               <div className="mt-4 space-y-2">
                 {users.map((user) => (
                   <button
@@ -762,19 +981,25 @@ export default function AdminCoinsPage() {
                         <p className="break-words font-bold">
                           {user.displayName || "名前未設定"}
                         </p>
+
                         <p className="mt-1 text-sm text-gray-500">
                           {getUserTypeLabel(user.userType)}
                         </p>
                       </div>
+
                       <div className="shrink-0 text-right">
                         <p className="font-bold">
                           {user.coinBalance.toLocaleString()}
                         </p>
-                        <p className="text-xs text-gray-500">コイン</p>
+
+                        <p className="text-xs text-gray-500">
+                          コイン
+                        </p>
                       </div>
                     </div>
                   </button>
                 ))}
+
                 {users.length === 0 && (
                   <p className="py-4 text-sm text-gray-500">
                     該当するユーザーがいません。
@@ -784,7 +1009,10 @@ export default function AdminCoinsPage() {
             </section>
 
             <section className="rounded-2xl bg-white p-5 shadow-sm">
-              <h2 className="mb-3 font-bold">2. コインを付与</h2>
+              <h2 className="mb-3 font-bold">
+                2. コインを付与
+              </h2>
+
               {!selectedUser ? (
                 <p className="text-sm text-gray-500">
                   先に検索結果からユーザーを選択してください。
@@ -795,9 +1023,11 @@ export default function AdminCoinsPage() {
                     <p className="font-bold">
                       {selectedUser.displayName || "名前未設定"}
                     </p>
+
                     <p className="mt-1 text-sm text-gray-600">
                       {getUserTypeLabel(selectedUser.userType)}
                     </p>
+
                     <p className="mt-2 text-sm">
                       現在の残高：
                       <strong>
@@ -805,12 +1035,14 @@ export default function AdminCoinsPage() {
                       </strong>
                     </p>
                   </div>
+
                   <label
                     htmlFor="coin-amount"
                     className="mb-2 block text-sm font-medium"
                   >
                     付与コイン数
                   </label>
+
                   <input
                     id="coin-amount"
                     type="number"
@@ -819,27 +1051,35 @@ export default function AdminCoinsPage() {
                     step="1"
                     inputMode="numeric"
                     value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
+                    onChange={(event) =>
+                      setAmount(event.target.value)
+                    }
                     className="mb-4 w-full rounded-xl border p-3"
                   />
+
                   <label
                     htmlFor="coin-description"
                     className="mb-2 block text-sm font-medium"
                   >
                     付与理由
                   </label>
+
                   <textarea
                     id="coin-description"
                     value={description}
-                    onChange={(event) => setDescription(event.target.value)}
+                    onChange={(event) =>
+                      setDescription(event.target.value)
+                    }
                     maxLength={200}
                     rows={3}
                     placeholder="例：キャンペーン特典、問い合わせ対応"
                     className="mb-2 w-full rounded-xl border p-3"
                   />
+
                   <p className="mb-4 text-right text-xs text-gray-500">
                     {description.length}/200文字
                   </p>
+
                   <button
                     type="button"
                     onClick={() => void grantCoins()}
@@ -850,6 +1090,7 @@ export default function AdminCoinsPage() {
                       ? "付与処理中…"
                       : "内容を確認してコインを付与"}
                   </button>
+
                   <p className="mt-3 text-xs text-gray-500">
                     付与操作は履歴に記録されます。実行前の確認画面が表示されます。
                   </p>
@@ -866,10 +1107,13 @@ export default function AdminCoinsPage() {
               >
                 対応状況で絞り込む
               </label>
+
               <select
                 id="inquiry-status-filter"
                 value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
+                onChange={(event) =>
+                  setStatusFilter(event.target.value)
+                }
                 className="w-full rounded-xl border p-3"
               >
                 <option value="all">すべて</option>
@@ -877,6 +1121,7 @@ export default function AdminCoinsPage() {
                 <option value="in_progress">対応中</option>
                 <option value="resolved">対応済み</option>
               </select>
+
               <p className="mt-3 text-sm text-gray-500">
                 表示件数：{inquiries.length}件（最大100件）
               </p>
@@ -894,10 +1139,15 @@ export default function AdminCoinsPage() {
               <div className="space-y-4">
                 {inquiries.map((inquiry) => {
                   const user = getInquiryUser(inquiry);
+
                   const draftStatus =
                     statusDrafts[inquiry.id] ?? inquiry.status;
+
                   const draftReply =
-                    replyDrafts[inquiry.id] ?? inquiry.admin_reply ?? "";
+                    replyDrafts[inquiry.id] ??
+                    inquiry.admin_reply ??
+                    "";
+
                   const isSaving = savingId === inquiry.id;
 
                   return (
@@ -910,6 +1160,7 @@ export default function AdminCoinsPage() {
                           {CATEGORY_LABELS[inquiry.category] ??
                             inquiry.category}
                         </span>
+
                         <span
                           className={`rounded-full px-3 py-1 text-xs ${
                             inquiry.status === "resolved"
@@ -922,14 +1173,20 @@ export default function AdminCoinsPage() {
                           現在：{STATUS_LABELS[inquiry.status]}
                         </span>
                       </div>
+
                       <h2 className="mb-2 break-words text-lg font-bold">
                         {inquiry.subject}
                       </h2>
+
                       <p className="mb-3 whitespace-pre-wrap break-words text-sm leading-6">
                         {inquiry.message}
                       </p>
+
                       <div className="border-t pt-3 text-xs leading-5 text-gray-500">
-                        <p>送信者：{user?.display_name || "名前未設定"}</p>
+                        <p>
+                          送信者：{user?.display_name || "名前未設定"}
+                        </p>
+
                         <p>
                           ユーザー種別：
                           {user?.user_type === "performer"
@@ -938,11 +1195,15 @@ export default function AdminCoinsPage() {
                               ? "施設"
                               : "未設定"}
                         </p>
+
                         <p>
                           受付日時：
-                          {new Date(inquiry.created_at).toLocaleString("ja-JP")}
+                          {new Date(
+                            inquiry.created_at
+                          ).toLocaleString("ja-JP")}
                         </p>
                       </div>
+
                       <div className="mt-5 border-t pt-4">
                         <label
                           htmlFor={`inquiry-status-${inquiry.id}`}
@@ -950,6 +1211,7 @@ export default function AdminCoinsPage() {
                         >
                           対応状況
                         </label>
+
                         <select
                           id={`inquiry-status-${inquiry.id}`}
                           value={draftStatus}
@@ -967,12 +1229,14 @@ export default function AdminCoinsPage() {
                           <option value="in_progress">対応中</option>
                           <option value="resolved">対応済み</option>
                         </select>
+
                         <label
                           htmlFor={`inquiry-reply-${inquiry.id}`}
                           className="mb-2 mt-4 block text-sm font-bold"
                         >
                           管理者からの返信
                         </label>
+
                         <textarea
                           id={`inquiry-reply-${inquiry.id}`}
                           value={draftReply}
@@ -988,23 +1252,28 @@ export default function AdminCoinsPage() {
                           className="w-full rounded-xl border p-3 text-sm leading-6"
                           disabled={isSaving}
                         />
+
                         <p className="mt-1 text-right text-xs text-gray-500">
                           {draftReply.length}/5000文字
                         </p>
+
                         {inquiry.admin_reply && (
                           <p className="mt-2 text-xs text-gray-500">
                             前回の返信日時：
                             {inquiry.replied_at
-                              ? new Date(inquiry.replied_at).toLocaleString(
-                                  "ja-JP"
-                                )
+                              ? new Date(
+                                  inquiry.replied_at
+                                ).toLocaleString("ja-JP")
                               : "記録なし"}
                           </p>
                         )}
+
                         <button
                           type="button"
                           onClick={() => void saveInquiry(inquiry)}
-                          disabled={Boolean(savingId) || !idToken}
+                          disabled={
+                            Boolean(savingId) || !idToken
+                          }
                           className="mt-3 w-full rounded-xl bg-blue-600 p-3 font-bold text-white disabled:opacity-50"
                         >
                           {isSaving
@@ -1021,7 +1290,7 @@ export default function AdminCoinsPage() {
             <button
               type="button"
               onClick={() => {
-                if (idToken) void loadInquiries(idToken, statusFilter);
+                void loadInquiries(statusFilter);
               }}
               disabled={inquiryLoading || !idToken || Boolean(savingId)}
               className="mt-6 w-full rounded-xl border bg-white p-3 font-bold disabled:opacity-50"
@@ -1171,10 +1440,12 @@ type CoinRateRecord = CoinRateDraft & {
   updated_by_line_user_id: string | null;
 };
 
-function CoinRateSettingsPanel({ token }: { token: string }) {
+
+function CoinRateSettingsPanel({ token: _token }: { token: string }) {
   const [rates, setRates] = useState<CoinRateDraft>(
     DEFAULT_COIN_RATE_DRAFT
   );
+
   const [updatedAt, setUpdatedAt] = useState("");
   const [loadingRates, setLoadingRates] = useState(true);
   const [savingRates, setSavingRates] = useState(false);
@@ -1183,20 +1454,24 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
   const [notice, setNotice] = useState("");
 
   const loadRates = useCallback(async () => {
-    if (!token) return;
-
     setLoadingRates(true);
     setError("");
     setNotice("");
 
     try {
+      const authHeaders = await getAdminAuthorizationHeaders();
+
       const response = await fetch("/api/admin/coin-rates", {
         method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: authHeaders,
         cache: "no-store",
       });
+
+      if (response.status === 401) {
+        recoverAdminLiffAfterUnauthorized();
+      } else if (response.ok) {
+        clearAdminLiffUnauthorizedRecovery();
+      }
 
       const data = await response.json();
 
@@ -1218,10 +1493,18 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
         free_lesson_match_fee_coins: String(
           saved.free_lesson_match_fee_coins
         ),
-        paid_lesson_fee_percent: String(saved.paid_lesson_fee_percent),
-        performance_reward_fee_percent: String(saved.performance_reward_fee_percent ?? 10),
-        lesson_match_fee_percent: String(saved.lesson_match_fee_percent ?? 10),
-        coin_purchase_yen_per_coin: String(saved.coin_purchase_yen_per_coin ?? 10),
+        paid_lesson_fee_percent: String(
+          saved.paid_lesson_fee_percent
+        ),
+        performance_reward_fee_percent: String(
+          saved.performance_reward_fee_percent ?? 10
+        ),
+        lesson_match_fee_percent: String(
+          saved.lesson_match_fee_percent ?? 10
+        ),
+        coin_purchase_yen_per_coin: String(
+          saved.coin_purchase_yen_per_coin ?? 10
+        ),
       });
 
       setUpdatedAt(saved.updated_at || "");
@@ -1235,7 +1518,7 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
     } finally {
       setLoadingRates(false);
     }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     void loadRates();
@@ -1249,7 +1532,7 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
   }
 
   async function saveRates() {
-    if (!token || savingRates) return;
+    if (savingRates) return;
 
     if (!ratesLoaded) {
       setError("保存前に現在の設定を読み込んでください。");
@@ -1273,7 +1556,8 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
         value < field.min ||
         value > field.max ||
         (field.integer && !Number.isSafeInteger(value)) ||
-        (!field.integer && Math.round(value * 100) !== value * 100)
+        (!field.integer &&
+          Math.round(value * 100) !== value * 100)
       ) {
         setError(
           field.integer
@@ -1305,14 +1589,22 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
     setNotice("");
 
     try {
+      const authHeaders = await getAdminAuthorizationHeaders();
+
       const response = await fetch("/api/admin/coin-rates", {
         method: "PUT",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...authHeaders,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(numericRates),
       });
+
+      if (response.status === 401) {
+        recoverAdminLiffAfterUnauthorized();
+      } else if (response.ok) {
+        clearAdminLiffUnauthorizedRecovery();
+      }
 
       const data = await response.json();
 
@@ -1334,13 +1626,22 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
         free_lesson_match_fee_coins: String(
           saved.free_lesson_match_fee_coins
         ),
-        paid_lesson_fee_percent: String(saved.paid_lesson_fee_percent),
-        performance_reward_fee_percent: String(saved.performance_reward_fee_percent ?? 10),
-        lesson_match_fee_percent: String(saved.lesson_match_fee_percent ?? 10),
-        coin_purchase_yen_per_coin: String(saved.coin_purchase_yen_per_coin ?? 10),
+        paid_lesson_fee_percent: String(
+          saved.paid_lesson_fee_percent
+        ),
+        performance_reward_fee_percent: String(
+          saved.performance_reward_fee_percent ?? 10
+        ),
+        lesson_match_fee_percent: String(
+          saved.lesson_match_fee_percent ?? 10
+        ),
+        coin_purchase_yen_per_coin: String(
+          saved.coin_purchase_yen_per_coin ?? 10
+        ),
       });
 
       setUpdatedAt(saved.updated_at || "");
+
       setNotice(
         "設定を保存しました。コイン購入レートは今後の購入に適用され、購入済み分には影響しません。"
       );
@@ -1357,7 +1658,9 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
 
   return (
     <section className="rounded-2xl bg-white p-5 shadow-sm">
-      <h2 className="text-lg font-bold">⚙️ 消費コイン設定</h2>
+      <h2 className="text-lg font-bold">
+        ⚙️ 消費コイン設定
+      </h2>
 
       <p className="mt-2 text-sm leading-6 text-gray-600">
         各機能で消費するコイン数や手数料率を設定します。
@@ -1389,7 +1692,10 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
       ) : (
         <div className="mt-5 space-y-5">
           {COIN_RATE_FIELDS.map((field) => (
-            <div key={field.key} className="border-b pb-5 last:border-b-0">
+            <div
+              key={field.key}
+              className="border-b pb-5 last:border-b-0"
+            >
               <label
                 htmlFor={`coin-rate-${field.key}`}
                 className="block font-bold"
@@ -1431,7 +1737,9 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
               disabled={savingRates || !ratesLoaded}
               className="flex-1 rounded-xl bg-black p-4 font-bold text-white disabled:opacity-50"
             >
-              {savingRates ? "保存中…" : "設定を確認して保存"}
+              {savingRates
+                ? "保存中…"
+                : "設定を確認して保存"}
             </button>
 
             <button
@@ -1446,7 +1754,8 @@ function CoinRateSettingsPanel({ token }: { token: string }) {
 
           {updatedAt && (
             <p className="text-xs text-gray-500">
-              最終更新：{new Date(updatedAt).toLocaleString("ja-JP")}
+              最終更新：
+              {new Date(updatedAt).toLocaleString("ja-JP")}
             </p>
           )}
         </div>

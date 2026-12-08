@@ -2,6 +2,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  getAdminAuthorizationHeaders,
+  recoverAdminLiffAfterUnauthorized,
+  clearAdminLiffUnauthorizedRecovery,
+} from "@/lib/admin-liff-auth";
 
 type DisputeAction = {
   id: string;
@@ -64,7 +69,30 @@ const ACTION_LABELS: Record<DisputeAction["action_type"], string> = {
   resolved: "解決",
 };
 
-export default function AdminDisputesPanel({ token }: Props) {
+async function adminFetch(url: string, init: RequestInit = {}) {
+  const authHeaders = await getAdminAuthorizationHeaders();
+  const headers = new Headers(init.headers);
+
+  for (const [key, value] of Object.entries(authHeaders)) {
+    headers.set(key, value);
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers,
+    cache: init.cache ?? "no-store",
+  });
+
+  if (response.status === 401) {
+    recoverAdminLiffAfterUnauthorized();
+  } else if (response.ok) {
+    clearAdminLiffUnauthorizedRecovery();
+  }
+
+  return response;
+}
+
+export default function AdminDisputesPanel({ token: _token }: Props) {
   const [disputes, setDisputes] = useState<DisputeCase[]>([]);
   const [filter, setFilter] = useState<FilterStatus>("in_progress");
   const [loading, setLoading] = useState(false);
@@ -74,20 +102,12 @@ export default function AdminDisputesPanel({ token }: Props) {
   const [notice, setNotice] = useState("");
 
   const loadDisputes = useCallback(async () => {
-    if (!token) return;
-
     setLoading(true);
     setError("");
 
     try {
-      const response = await fetch(
-        `/api/admin/disputes?status=${filter}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-          cache: "no-store",
-        }
+      const response = await adminFetch(
+        `/api/admin/disputes?status=${filter}`
       );
 
       const data = await response.json();
@@ -109,7 +129,7 @@ export default function AdminDisputesPanel({ token }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [token, filter]);
+  }, [filter]);
 
   useEffect(() => {
     void loadDisputes();
@@ -140,12 +160,11 @@ export default function AdminDisputesPanel({ token }: Props) {
     setNotice("");
 
     try {
-      const response = await fetch(
+      const response = await adminFetch(
         `/api/admin/disputes/${dispute.id}`,
         {
           method: "PATCH",
           headers: {
-            Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -471,7 +490,7 @@ export default function AdminDisputesPanel({ token }: Props) {
       <button
         type="button"
         onClick={() => void loadDisputes()}
-        disabled={loading || !token}
+        disabled={loading}
         className="w-full rounded-xl border bg-white p-3 font-bold disabled:opacity-50"
       >
         再読み込み
