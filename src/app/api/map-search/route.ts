@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { PROXY_SESSION_COOKIE, getProxyOperationContext, proxyUnauthorizedResponse } from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 function removeJoinedUsers<T extends { users: unknown }>(
   relation: T | T[] | null | undefined
@@ -141,31 +139,48 @@ async function getCurrentPerformerId(lineUserId: string) {
 
 export async function GET(request: NextRequest) {
   try {
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = hasProxyCookie
+      ? await getProxyOperationContext(request)
+      : null;
 
-    if (!idToken) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+    if (proxyContext && proxyContext.targetRole !== "performer") {
+      return NextResponse.json({ success: false, error: "演奏者アカウントでのみ利用できます。" }, { status: 403 });
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let currentPerformerId: string | null = null;
+    if (proxyContext) {
+      const { data: performer, error: performerError } = await supabase
+        .from("performers")
+        .select("id")
+        .eq("user_id", proxyContext.targetUserId)
+        .maybeSingle();
+      if (performerError) throw performerError;
+      currentPerformerId = performer?.id ?? null;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
 
-    if (!verified) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+      if (!idToken) {
+        return NextResponse.json(
+          { success: false, error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+      if (!verified) {
+        return NextResponse.json(
+          { success: false, error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+      currentPerformerId = await getCurrentPerformerId(verified.userId);
     }
 
     const params = request.nextUrl.searchParams;
@@ -230,7 +245,7 @@ export async function GET(request: NextRequest) {
     const instruments = parseList(params.get("instruments"));
     const genres = parseList(params.get("genres"));
 
-    const performerId = await getCurrentPerformerId(verified.userId);
+    const performerId = currentPerformerId;
 
     if (!performerId) {
       return NextResponse.json(
@@ -461,6 +476,53 @@ export async function GET(request: NextRequest) {
         map_address: null,
       }));
 
+    // 演奏者・バンドが主催するライブ募集も地図検索に含めます。
+    let liveQuery = supabase
+      .from("live_events")
+      .select(`
+        id,
+        title,
+        description,
+        area,
+        venue,
+        event_date,
+        start_time,
+        end_time,
+        status,
+        performers:performers!live_events_host_performer_id_fkey!inner (
+          id,
+          name,
+          users!inner(id)
+        )
+      `)
+      .eq("status", "open")
+      .eq("performers.users.account_status", "active");
+
+    if (startDate) liveQuery = liveQuery.gte("event_date", startDate);
+    if (endDate) liveQuery = liveQuery.lte("event_date", endDate);
+    if (useTimeFilter) {
+      liveQuery = liveQuery
+        .not("start_time", "is", null)
+        .lt("start_time", endTime!)
+        .gt("end_time", startTime!);
+    }
+
+    const { data: liveEvents, error: liveEventsError } = await liveQuery.order(
+      "event_date",
+      { ascending: true }
+    );
+    if (liveEventsError) throw liveEventsError;
+
+    const visibleLiveEvents = (liveEvents || []).map((item) => ({
+      ...item,
+      performers: removeJoinedUsers(item.performers),
+      map_type: "live_event",
+      event_date: item.event_date,
+      map_address: null,
+      is_applied: false,
+      application_status: null,
+    }));
+
     return NextResponse.json(
       {
         success: true,
@@ -469,9 +531,11 @@ export async function GET(request: NextRequest) {
         endDate,
         performances: visiblePerformanceRequests,
         lessons: visibleLessonOffers,
+        liveEvents: visibleLiveEvents,
         total:
           visiblePerformanceRequests.length +
-          visibleLessonOffers.length,
+          visibleLessonOffers.length +
+          visibleLiveEvents.length,
       },
       { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
     );

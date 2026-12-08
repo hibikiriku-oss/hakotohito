@@ -1,15 +1,23 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { NextRequest, NextResponse } from "next/server";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
+import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
+
+const supabase = createLazySupabaseClient(undefined);
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  headers.set("Pragma", "no-cache");
+  headers.set("Vary", "Cookie, Authorization");
+
   return NextResponse.json(body, { ...init, headers });
 }
 
@@ -22,6 +30,41 @@ function getIdToken(request: NextRequest) {
 }
 
 async function getFacilityUser(request: NextRequest) {
+  if (request.cookies.has(PROXY_SESSION_COOKIE)) {
+    const proxyContext = await getProxyOperationContext(request);
+
+    // 無効な代理Cookieがある場合は通常認証へフォールバックさせない
+    if (!proxyContext) {
+      return {
+        error: "代理操作セッションが無効です。管理者から再度開始してください。",
+        status: 401,
+        user: null,
+        proxyContext: null,
+      };
+    }
+
+    if (proxyContext.targetRole !== "facility") {
+      return {
+        error: "施設アカウントで操作してください",
+        status: 403,
+        user: null,
+        proxyContext: null,
+      };
+    }
+
+    return {
+      error: null,
+      status: 200,
+      user: {
+        id: proxyContext.targetUserId,
+        user_type: proxyContext.target.user_type,
+        avatar_type: proxyContext.target.avatar_type,
+        avatar_emoji: proxyContext.target.avatar_emoji,
+      },
+      proxyContext,
+    };
+  }
+
   const idToken = getIdToken(request);
 
   if (!idToken) {
@@ -29,16 +72,18 @@ async function getFacilityUser(request: NextRequest) {
       error: "LINEの本人確認情報がありません。再ログインしてください。",
       status: 401,
       user: null,
+      proxyContext: null,
     };
   }
 
   const verified = await verifyLineIdToken(idToken);
 
-  if (!verified) {
+  if (!verified?.userId) {
     return {
       error: "LINEの本人確認に失敗しました。再ログインしてください。",
       status: 401,
       user: null,
+      proxyContext: null,
     };
   }
 
@@ -54,6 +99,7 @@ async function getFacilityUser(request: NextRequest) {
       error: "ユーザー情報が見つかりません",
       status: 404,
       user: null,
+      proxyContext: null,
     };
   }
 
@@ -62,6 +108,7 @@ async function getFacilityUser(request: NextRequest) {
       error: "施設ユーザーとして認証できません",
       status: 403,
       user: null,
+      proxyContext: null,
     };
   }
 
@@ -69,6 +116,7 @@ async function getFacilityUser(request: NextRequest) {
     error: null,
     status: 200,
     user,
+    proxyContext: null,
   };
 }
 
@@ -80,12 +128,13 @@ export async function GET(request: NextRequest) {
     const auth = await getFacilityUser(request);
 
     if (!auth.user) {
+      if (request.cookies.has(PROXY_SESSION_COOKIE) && auth.status === 401) {
+        return proxyUnauthorizedResponse();
+      }
+
       return privateJson(
         { error: auth.error },
-        {
-          status: auth.status,
-          headers: { "Cache-Control": "no-store" },
-        }
+        { status: auth.status }
       );
     }
 
@@ -100,24 +149,33 @@ export async function GET(request: NextRequest) {
 
       return privateJson(
         { error: "施設プロフィールが見つかりません" },
-        {
-          status: 404,
-          headers: { "Cache-Control": "no-store" },
-        }
+        { status: 404 }
       );
     }
 
-    return privateJson(
-      {
-        success: true,
-        facility: {
-          ...facility,
-          avatar_type: auth.user.avatar_type ?? "line",
-          avatar_emoji: auth.user.avatar_emoji ?? null,
-        },
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(
+        auth.proxyContext,
+        request,
+        "facility_profile_view"
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため情報を返せません" },
+          { status: 500 }
+        );
+      }
+    }
+
+    return privateJson({
+      success: true,
+      facility: {
+        ...facility,
+        avatar_type: auth.user.avatar_type ?? "line",
+        avatar_emoji: auth.user.avatar_emoji ?? null,
       },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    });
   } catch (error) {
     console.error("施設プロフィール取得APIエラー:", error);
 
@@ -134,6 +192,17 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const auth = await getFacilityUser(request);
+
+    if (request.cookies.has(PROXY_SESSION_COOKIE) && !auth.proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (auth.proxyContext && !isSameOriginRequest(request)) {
+      return privateJson(
+        { error: "不正なリクエストです" },
+        { status: 403 }
+      );
+    }
 
     if (!auth.user) {
       return privateJson(
@@ -187,6 +256,21 @@ export async function POST(request: NextRequest) {
         { error: "絵文字アイコンを選択してください" },
         { status: 400 }
       );
+    }
+
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(
+        auth.proxyContext,
+        request,
+        "facility_profile_create"
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため更新を中止しました" },
+          { status: 500 }
+        );
+      }
     }
 
     const { error: avatarError } = await supabase
@@ -257,6 +341,17 @@ export async function PATCH(request: NextRequest) {
   try {
     const auth = await getFacilityUser(request);
 
+    if (request.cookies.has(PROXY_SESSION_COOKIE) && !auth.proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (auth.proxyContext && !isSameOriginRequest(request)) {
+      return privateJson(
+        { error: "不正なリクエストです" },
+        { status: 403 }
+      );
+    }
+
     if (!auth.user) {
       return privateJson(
         { error: auth.error },
@@ -309,6 +404,21 @@ export async function PATCH(request: NextRequest) {
         { error: "絵文字アイコンを選択してください" },
         { status: 400 }
       );
+    }
+
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(
+        auth.proxyContext,
+        request,
+        "facility_profile_update"
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため更新を中止しました" },
+          { status: 500 }
+        );
+      }
     }
 
     const { data: facility, error: facilityError } = await supabase

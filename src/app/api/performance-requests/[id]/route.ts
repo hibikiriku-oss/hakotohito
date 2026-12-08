@@ -1,12 +1,14 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  getProxyOperationContextOrThrow,
+  isSameOriginRequest,
+  logProxyOperation,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -39,54 +41,96 @@ async function getFacilityByLineUserId(lineUserId: string) {
   return facility;
 }
 
+async function getFacilityByUserId(userId: string) {
+  const { data: facility, error } = await supabase
+    .from("facilities")
+    .select("id")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !facility) return null;
+  return facility;
+}
 // 案件詳細取得
 export async function GET(
   request: NextRequest,
   context: Context
 ) {
   try {
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const proxyContext = await getProxyOperationContextOrThrow(request);
+    let facility: { id: string } | null = null;
+    let viewerType: string | null = null;
 
-    if (!idToken) {
-      return NextResponse.json(
-        { error: "ログインが必要です。LINEでログインしてください。" },
-        {
-          status: 401,
-          headers: { "Cache-Control": "no-store" },
+    if (proxyContext) {
+      viewerType = proxyContext.targetRole;
+      if (viewerType === "facility") {
+        facility = await getFacilityByUserId(proxyContext.targetUserId);
+        if (!facility) {
+          return NextResponse.json({ error: "施設プロフィールが見つかりません" }, { status: 403 });
         }
-      );
-    }
+      }
+      const audit = await logProxyOperation(proxyContext, request, "performance_request_detail_view");
+      if (!audit.success) {
+        return NextResponse.json({ error: "操作記録に失敗したため処理を中止しました" }, { status: 500 });
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
 
-    const verified = await verifyLineIdToken(idToken);
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "ログインが必要です。LINEでログインしてください。" },
+          {
+            status: 401,
+            headers: { "Cache-Control": "no-store" },
+          }
+        );
+      }
 
-    if (!verified) {
-      return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        {
-          status: 401,
-          headers: { "Cache-Control": "no-store" },
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          {
+            status: 401,
+            headers: { "Cache-Control": "no-store" },
+          }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id, user_type")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (userError || !user) {
+        return NextResponse.json(
+          { error: "ユーザー情報が見つかりません" },
+          {
+            status: 404,
+            headers: { "Cache-Control": "no-store" },
+          }
+        );
+      }
+
+      viewerType = user.user_type;
+      if (viewerType === "facility") {
+        facility = await getFacilityByLineUserId(verified.userId);
+        if (!facility) {
+          return NextResponse.json(
+            { error: "施設プロフィールが見つかりません" },
+            {
+              status: 403,
+              headers: { "Cache-Control": "no-store" },
+            }
+          );
         }
-      );
-    }
-
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id, user_type")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .maybeSingle();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { error: "ユーザー情報が見つかりません" },
-        {
-          status: 404,
-          headers: { "Cache-Control": "no-store" },
-        }
-      );
+      }
     }
 
     const { id } = await context.params;
@@ -135,7 +179,7 @@ export async function GET(
       .eq("id", id)
       .is("deleted_at", null);
 
-    if (user.user_type === "performer") {
+    if (viewerType === "performer") {
       const today = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Tokyo",
         year: "numeric",
@@ -146,19 +190,7 @@ export async function GET(
       query = query
         .eq("status", "open")
         .gte("application_deadline", today);
-    } else if (user.user_type === "facility") {
-      const facility = await getFacilityByLineUserId(verified.userId);
-
-      if (!facility) {
-        return NextResponse.json(
-          { error: "施設プロフィールが見つかりません" },
-          {
-            status: 403,
-            headers: { "Cache-Control": "no-store" },
-          }
-        );
-      }
-
+    } else if (viewerType === "facility" && facility) {
       query = query.eq("facility_id", facility.id);
     } else {
       return NextResponse.json(
@@ -231,39 +263,42 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
+    const proxyContext = await getProxyOperationContextOrThrow(request);
+    let facility: { id: string } | null = null;
 
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility" || !isSameOriginRequest(request)) {
+        return NextResponse.json({ error: "この操作は許可されていません" }, { status: 403 });
+      }
+      facility = await getFacilityByUserId(proxyContext.targetUserId);
+      if (!facility) {
+        return NextResponse.json({ error: "施設プロフィールが見つかりません" }, { status: 403 });
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
 
-    if (!idToken) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
 
-    const verified = await verifyLineIdToken(idToken);
+      const verified = await verifyLineIdToken(idToken);
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
 
-    if (!verified) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
-
-    const facility = await getFacilityByLineUserId(verified.userId);
-
-    if (!facility) {
-      return NextResponse.json(
-        { error: "施設ユーザーとして認証できません" },
-        { status: 403 }
-      );
+      facility = await getFacilityByLineUserId(verified.userId);
+      if (!facility) {
+        return NextResponse.json({ error: "施設ユーザーとして認証できません" }, { status: 403 });
+      }
     }
 
     const { data: existingRequest, error: existingError } =
@@ -530,6 +565,13 @@ export async function PATCH(
       );
     }
 
+    if (proxyContext) {
+      const audit = await logProxyOperation(proxyContext, request, "performance_request_update", { requestId: id });
+      if (!audit.success) {
+        return NextResponse.json({ error: "操作記録に失敗したため更新を中止しました" }, { status: 500 });
+      }
+    }
+
     const { data, error } = await supabase
       .from("performance_requests")
       .update({
@@ -599,6 +641,7 @@ export async function DELETE(
   context: Context
 ) {
   try {
+    const proxyContext = await getProxyOperationContextOrThrow(request);
     const { id } = await context.params;
 
     if (!UUID_PATTERN.test(id)) {
@@ -608,46 +651,93 @@ export async function DELETE(
       );
     }
 
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    let facilityId: string;
+    let lineUserId: string | null = null;
 
-    if (!idToken) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return NextResponse.json(
+          { error: "施設アカウントでのみ操作できます" },
+          { status: 403 }
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return NextResponse.json(
+          { error: "不正なリクエストです" },
+          { status: 403 }
+        );
+      }
+
+      const facility = await getFacilityByUserId(proxyContext.targetUserId);
+
+      if (!facility) {
+        return NextResponse.json(
+          { error: "施設ユーザーとして認証できません" },
+          { status: 403 }
+        );
+      }
+
+      facilityId = facility.id;
+
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performance_request_delete",
+        { request_id: id, facility_id: facility.id }
       );
-    }
 
-    const verified = await verifyLineIdToken(idToken);
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "代理操作の監査記録に失敗したため、削除を中止しました" },
+          { status: 500 }
+        );
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
 
-    if (!verified) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
+      if (!idToken) {
+        return NextResponse.json(
+          {
+            error: "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
 
-    const facility = await getFacilityByLineUserId(verified.userId);
+      const verified = await verifyLineIdToken(idToken);
 
-    if (!facility) {
-      return NextResponse.json(
-        { error: "施設ユーザーとして認証できません" },
-        { status: 403 }
-      );
+      if (!verified) {
+        return NextResponse.json(
+          {
+            error: "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const facility = await getFacilityByLineUserId(verified.userId);
+
+      if (!facility) {
+        return NextResponse.json(
+          { error: "施設ユーザーとして認証できません" },
+          { status: 403 }
+        );
+      }
+
+      facilityId = facility.id;
+      lineUserId = verified.userId;
     }
 
     const { data: deletion, error: deletionError } = await supabase.rpc(
       "delete_open_performance_request_atomic",
       {
         p_request_id: id,
-        p_facility_id: facility.id,
-        p_line_user_id: verified.userId,
+        p_facility_id: facilityId,
+        p_line_user_id: lineUserId,
       }
     );
 

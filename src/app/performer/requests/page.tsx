@@ -66,6 +66,8 @@ export default function PerformerRequestsPage() {
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [lineUserId, setLineUserId] = useState("");
+  const [proxyMode, setProxyMode] = useState(false);
+  const [proxyStopping, setProxyStopping] = useState(false);
 
   const [requestType, setRequestType] =
     useState<RequestType>("performance");
@@ -103,8 +105,32 @@ export default function PerformerRequestsPage() {
   useEffect(() => {
     let cancelled = false;
 
-    async function initializeLiff() {
+    async function initializeAuth() {
       try {
+        const proxyResponse = await fetch("/api/proxy-operation/session", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+
+        if (!proxyResponse.ok) {
+          throw new Error("操作セッションの確認に失敗しました");
+        }
+
+        const proxyData = await proxyResponse.json();
+
+        if (proxyData.active) {
+          if (proxyData.role !== "performer") {
+            throw new Error("演奏者アカウントの代理操作ではありません");
+          }
+
+          if (!cancelled) {
+            setProxyMode(true);
+            setLineUserId("proxy-operation");
+          }
+          return;
+        }
+
         await liff.init({
           liffId: process.env.NEXT_PUBLIC_LIFF_ID!,
         });
@@ -120,18 +146,20 @@ export default function PerformerRequestsPage() {
           setLineUserId(profile.userId);
         }
       } catch (error) {
-        console.error("LINEログイン情報の取得エラー:", error);
+        console.error("認証情報の取得エラー:", error);
 
         if (!cancelled) {
           setError(
-            "LINEのログイン情報を取得できませんでした。LINEから開き直してください。"
+            error instanceof Error
+              ? error.message
+              : "ログイン情報を取得できませんでした。"
           );
           setLoading(false);
         }
       }
     }
 
-    initializeLiff();
+    initializeAuth();
 
     return () => {
       cancelled = true;
@@ -176,7 +204,7 @@ export default function PerformerRequestsPage() {
   }, [reloadKey]);
 
   useEffect(() => {
-    if (!lineUserId || !typeInitialized) return;
+    if ((!lineUserId && !proxyMode) || !typeInitialized) return;
 
     let cancelled = false;
 
@@ -249,6 +277,7 @@ export default function PerformerRequestsPage() {
     };
   }, [
     lineUserId,
+    proxyMode,
     typeInitialized,
     requestType,
     page,

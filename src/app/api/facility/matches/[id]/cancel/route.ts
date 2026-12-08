@@ -1,12 +1,17 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,27 +25,81 @@ export async function POST(
   }
 ) {
   try {
-    const authorization = request.headers.get("authorization");
-    const idToken =
-      authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return NextResponse.json(
-        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は拒否する
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return NextResponse.json(
+          { error: "施設アカウントで操作してください。" },
+          { status: 403 }
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return NextResponse.json(
+          { error: "不正なリクエストです。" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken =
+        authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        console.error(
+          "ユーザー取得エラー:",
+          userError?.code ?? "UNKNOWN"
+        );
+
+        return NextResponse.json(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const lineUserId = verified.userId;
     const { id: matchId } = await context.params;
 
     if (!UUID_PATTERN.test(matchId)) {
@@ -50,31 +109,18 @@ export async function POST(
       );
     }
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id, account_status, line_user_id, display_name")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
-
-      return NextResponse.json(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
     const { data: facility, error: facilityError } =
       await supabase
         .from("facilities")
         .select("id, name")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .single();
 
     if (facilityError || !facility) {
-      console.error("施設取得エラー:", facilityError);
+      console.error(
+        "施設取得エラー:",
+        facilityError?.code ?? "UNKNOWN"
+      );
 
       return NextResponse.json(
         { error: "施設プロフィールが見つかりません" },
@@ -111,7 +157,10 @@ export async function POST(
       .single();
 
     if (matchError || !match) {
-      console.error("マッチング取得エラー:", matchError);
+      console.error(
+        "マッチング取得エラー:",
+        matchError?.code ?? "UNKNOWN"
+      );
 
       return NextResponse.json(
         {
@@ -142,7 +191,10 @@ export async function POST(
       );
     }
 
-    if (match.performance_status === "completed" || match.completed_at) {
+    if (
+      match.performance_status === "completed" ||
+      match.completed_at
+    ) {
       return NextResponse.json(
         { error: "演奏完了後のマッチングはキャンセルできません" },
         { status: 400 }
@@ -156,43 +208,22 @@ export async function POST(
       );
     }
 
-    const performanceRequest = Array.isArray(
-      match.performance_requests
-    )
-      ? match.performance_requests[0]
-      : match.performance_requests;
-
-    if (!performanceRequest) {
-      return NextResponse.json(
-        { error: "案件情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    const performer = Array.isArray(match.performers)
-      ? match.performers[0]
-      : match.performers;
-
-    if (!performer) {
-      return NextResponse.json(
-        { error: "演奏者情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
     const { data: cancelResult, error: cancelError } =
       await supabase.rpc(
         "cancel_match_with_notification_outbox",
         {
           p_match_id: matchId,
           p_facility_id: facility.id,
-          p_actor_user_id: user.id,
+          p_actor_user_id: userId,
           p_actor_role: "facility",
         }
       );
 
     if (cancelError) {
-      console.error("キャンセル処理RPCエラー:", cancelError);
+      console.error(
+        "キャンセル処理RPCエラー:",
+        cancelError.code ?? "UNKNOWN"
+      );
 
       return NextResponse.json(
         { error: "キャンセル処理に失敗しました" },
@@ -225,8 +256,33 @@ export async function POST(
       );
     }
 
+    // キャンセル処理はDB側ですでに確定している
+    // 代理操作の場合は確定後に操作履歴を記録する
+    let auditLogWarning: string | undefined;
+
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "facility_match_cancelled",
+        {
+          matchId,
+          refundAmount: result.refundAmount ?? 0,
+          refundPendingAmount: result.refundPendingAmount ?? 0,
+        }
+      );
+
+      if (!audit.success) {
+        auditLogWarning =
+          "キャンセルは完了しましたが、操作履歴の保存に失敗しました。再度キャンセル操作を行わないでください。";
+      }
+    }
+
     // Cancellation and Outbox insertion have already committed atomically in the RPC.
-    const notificationDelivery = await drainLineNotificationOutbox(supabase, 20);
+    const notificationDelivery = await drainLineNotificationOutbox(
+      supabase,
+      20
+    );
     const notificationSent = notificationDelivery.sent > 0;
 
     return NextResponse.json({
@@ -237,6 +293,7 @@ export async function POST(
           : (result.refundAmount ?? 0) > 0
             ? `マッチングをキャンセルし、案件を再募集状態に戻しました。手数料を${result.refundAmount}コイン返金しました。`
             : "マッチングをキャンセルし、案件を再募集状態に戻しました。返金対象の手数料はありません。",
+      ...(auditLogWarning ? { warning: auditLogWarning } : {}),
       match: {
         id: matchId,
         status: "cancelled",
@@ -249,7 +306,10 @@ export async function POST(
       notificationSent,
     });
   } catch (error) {
-    console.error("施設側マッチングキャンセルAPIエラー:", error);
+    console.error(
+      "施設側マッチングキャンセルAPIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return NextResponse.json(
       {

@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getProxyOperationContextOrThrow, logProxyOperation } from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const noStoreHeaders = {
   "Cache-Control": "no-store",
@@ -16,51 +14,75 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    // LINEログイン確認
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice(7)
-      : null;
+    const proxyContext = await getProxyOperationContextOrThrow(request);
 
-    if (!idToken) {
-      return NextResponse.json(
-        { error: "ログインが必要です" },
-        { status: 401, headers: noStoreHeaders }
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return NextResponse.json(
+          { error: "施設アカウントのみ閲覧できます" },
+          { status: 403, headers: noStoreHeaders }
+        );
+      }
+
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_detail_view"
       );
-    }
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録に失敗したため処理を中止しました" },
+          { status: 500, headers: noStoreHeaders }
+        );
+      }
+    } else {
+      // LINEログイン確認
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice(7)
+        : null;
 
-    const verified = await verifyLineIdToken(idToken);
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "ログインが必要です" },
+          { status: 401, headers: noStoreHeaders }
+        );
+      }
 
-    if (!verified) {
-      return NextResponse.json(
-        {
-          error:
-            "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401, headers: noStoreHeaders }
-      );
-    }
+      const verified = await verifyLineIdToken(idToken);
 
-    const { data: viewer, error: viewerError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .maybeSingle();
+      if (!verified) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401, headers: noStoreHeaders }
+        );
+      }
 
-    if (viewerError) {
-      console.error("Viewer account lookup failed:", viewerError.code ?? "UNKNOWN");
-      return NextResponse.json(
-        { error: "ユーザー情報の確認に失敗しました" },
-        { status: 500, headers: noStoreHeaders }
-      );
-    }
+      const { data: viewer, error: viewerError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .maybeSingle();
 
-    if (!viewer) {
-      return NextResponse.json(
-        { error: "有効なユーザーとして認証できません" },
-        { status: 403, headers: noStoreHeaders }
-      );
+      if (viewerError) {
+        console.error("Viewer account lookup failed:", viewerError.code ?? "UNKNOWN");
+        return NextResponse.json(
+          { error: "ユーザー情報の確認に失敗しました" },
+          { status: 500, headers: noStoreHeaders }
+        );
+      }
+
+      if (!viewer) {
+        return NextResponse.json(
+          { error: "有効なユーザーとして認証できません" },
+          { status: 403, headers: noStoreHeaders }
+        );
+      }
+
     }
 
     const { id } = await context.params;

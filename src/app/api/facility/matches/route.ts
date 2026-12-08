@@ -1,13 +1,17 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 export const dynamic = "force-dynamic";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -27,54 +31,90 @@ function jsonResponse(
 
 export async function GET(request: NextRequest) {
   try {
-    // LINE IDトークンを取得
-    const authorization = request.headers.get("authorization");
-    const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
-    const idToken = tokenMatch?.[1]?.trim() ?? "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        401
-      );
+    // 代理セッションCookieがあるのに有効なセッションを取得できない場合は拒否する
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    // LINE IDトークンを検証
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        401
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return jsonResponse(
+          { error: "施設アカウントで操作してください。" },
+          403
+        );
+      }
+
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "facility_matches_list_view"
       );
-    }
 
-    // 認証済みLINEユーザーを取得
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .single();
+      if (!audit.success) {
+        return jsonResponse(
+          { error: "操作履歴を記録できませんでした。" },
+          500
+        );
+      }
 
-    if (userError || !user) {
-      return jsonResponse(
-        {
-          error: "ユーザー情報が見つかりません。",
-        },
-        404
-      );
+      userId = proxyContext.targetUserId;
+    } else {
+      // LINE IDトークンを取得
+      const authorization = request.headers.get("authorization");
+      const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+      const idToken = tokenMatch?.[1]?.trim() ?? "";
+
+      if (!idToken) {
+        return jsonResponse(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          401
+        );
+      }
+
+      // LINE IDトークンを検証
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return jsonResponse(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          401
+        );
+      }
+
+      // 認証済みLINEユーザーを取得
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return jsonResponse(
+          { error: "ユーザー情報が見つかりません。" },
+          404
+        );
+      }
+
+      userId = user.id;
     }
 
     // 認証済みユーザーの施設を取得
     const { data: facility, error: facilityError } = await supabase
       .from("facilities")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (facilityError || !facility) {

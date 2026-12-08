@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -8,58 +14,83 @@ function privateJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(body, { ...init, headers });
 }
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authorization = request.headers.get("authorization");
-    const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
-    const idToken = tokenMatch?.[1]?.trim();
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return privateJson(
-        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return privateJson(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントのみ利用できます" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+      const idToken = tokenMatch?.[1]?.trim();
+
+      if (!idToken) {
+        return privateJson(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return privateJson(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return privateJson(
+          { error: "ユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
     const { id: matchId } = await params;
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      return privateJson(
-        { error: "ユーザーが見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    // 演奏者プロフィール取得
+    // ----------------------------------------
+    // 2. 演奏者プロフィール取得
+    // ----------------------------------------
     const { data: performer, error: performerError } =
       await supabase
         .from("performers")
         .select("id")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .single();
 
     if (performerError || !performer) {
@@ -69,7 +100,9 @@ export async function GET(
       );
     }
 
-    // マッチング情報を取得
+    // ----------------------------------------
+    // 3. マッチング情報を取得
+    // ----------------------------------------
     const { data: match, error: matchError } = await supabase
       .from("matches")
       .select(`
@@ -119,7 +152,10 @@ export async function GET(
       .single();
 
     if (matchError || !match) {
-      console.error("マッチング取得エラー:", matchError);
+      console.error(
+        "マッチング取得エラー:",
+        matchError?.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "マッチング情報が見つかりません" },
@@ -127,6 +163,9 @@ export async function GET(
       );
     }
 
+    // ----------------------------------------
+    // 4. バンド・個人マッチングの閲覧権限確認
+    // ----------------------------------------
     let band: {
       id: string;
       name: string | null;
@@ -148,7 +187,10 @@ export async function GET(
           .maybeSingle();
 
       if (membershipError) {
-        console.error("バンド所属確認エラー:", membershipError);
+        console.error(
+          "バンド所属確認エラー:",
+          membershipError.code ?? "UNKNOWN"
+        );
 
         return privateJson(
           { error: "マッチングの閲覧権限を確認できませんでした" },
@@ -175,7 +217,10 @@ export async function GET(
           .maybeSingle();
 
       if (bandError) {
-        console.error("バンド情報取得エラー:", bandError);
+        console.error(
+          "バンド情報取得エラー:",
+          bandError.code ?? "UNKNOWN"
+        );
 
         return privateJson(
           { error: "バンド情報の取得に失敗しました" },
@@ -238,7 +283,32 @@ export async function GET(
       }
     }
 
-    // 施設に紐づくusers情報を画面で使う形式に整える
+    // ----------------------------------------
+    // 5. 代理操作の閲覧監査ログ
+    // ----------------------------------------
+    // 閲覧権限を確認した後に記録する。
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_match_detail_view",
+        {
+          match_id: match.id,
+          band_id: match.band_id,
+        }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録に失敗したため詳細を表示できません" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 6. 施設情報を画面で使う形式に整える
+    // ----------------------------------------
     const flattenFacilityAvatar = (facility: any) => {
       if (!facility) return facility;
 
@@ -305,7 +375,10 @@ export async function GET(
 
     return privateJson({ match: enrichedMatch });
   } catch (error) {
-    console.error("マッチング詳細APIエラー:", error);
+    console.error(
+      "マッチング詳細APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return privateJson(
       { error: "サーバーエラー" },

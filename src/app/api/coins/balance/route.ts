@@ -1,19 +1,22 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 export const dynamic = "force-dynamic";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
   Expires: "0",
+  Vary: "Cookie, Authorization",
 };
 
 function jsonResponse(
@@ -28,6 +31,22 @@ function jsonResponse(
 
 export async function GET(request: NextRequest) {
   try {
+    if (request.cookies.has(PROXY_SESSION_COOKIE)) {
+      const proxyContext = await getProxyOperationContext(request);
+
+      // 代理Cookieがあるのに有効なセッションを取得できない場合は、
+      // 通常のLINE認証へフォールバックさせない
+      if (!proxyContext) {
+        return proxyUnauthorizedResponse();
+      }
+
+      return jsonResponse({
+        success: true,
+        coinBalance: proxyContext.target.coin_balance ?? 0,
+        userType: proxyContext.target.user_type,
+      });
+    }
+
     const authorization = request.headers.get("authorization");
     const match = authorization?.match(/^Bearer\s+(.+)$/i);
     const bearerToken = match?.[1]?.trim() ?? "";

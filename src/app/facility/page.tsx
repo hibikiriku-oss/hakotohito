@@ -64,7 +64,28 @@ export default function FacilityPage() {
           return;
         }
         if (accountData.user.user_type === "facility") {
-          window.location.replace("/facility/home");
+          const facilityResponse = await fetch("/api/facilities", {
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: "no-store",
+          });
+
+          if (facilityResponse.ok) {
+            const facilityData = await facilityResponse.json().catch(() => ({}));
+            if (facilityData.facility) {
+              window.location.replace("/facility/home");
+              return;
+            }
+            throw new Error("施設プロフィールの状態を確認できません。");
+          }
+
+          if (facilityResponse.status !== 404) {
+            const facilityData = await facilityResponse.json().catch(() => ({}));
+            throw new Error(facilityData.error || "施設プロフィールを確認できません。");
+          }
+
+          // 施設アカウントへの切り替え直後など、プロフィール未登録なら登録フォームを表示する。
+          const lineProfile = await liff.getProfile();
+          setLineUserId(lineProfile.userId);
           return;
         }
         if (accountData.user.user_type === "performer") {

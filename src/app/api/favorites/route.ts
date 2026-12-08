@@ -1,19 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import { getProxyOperationContextOrThrow, isSameOriginRequest, logProxyOperation } from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 type AuthResult =
-  | { userId: string; userType: string }
+  | { userId: string; userType: string; proxyContext: Awaited<ReturnType<typeof getProxyOperationContextOrThrow>> }
   | { response: NextResponse };
 
 async function getAuthenticatedUser(
   request: NextRequest
 ): Promise<AuthResult> {
+  const proxyContext = await getProxyOperationContextOrThrow(request);
+
+  if (proxyContext) {
+    if (proxyContext.targetRole !== "facility" && proxyContext.targetRole !== "performer") {
+      return { response: NextResponse.json({ error: "このアカウントではお気に入りを利用できません" }, { status: 403 }) };
+    }
+    return {
+      userId: proxyContext.targetUserId,
+      userType: proxyContext.targetRole,
+      proxyContext,
+    };
+  }
+
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
   const token = match?.[1]?.trim();
@@ -21,10 +32,7 @@ async function getAuthenticatedUser(
   if (!token) {
     return {
       response: NextResponse.json(
-        {
-          error:
-            "LINEの本人確認情報がありません。再ログインしてください。",
-        },
+        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
         { status: 401 }
       ),
     };
@@ -35,10 +43,7 @@ async function getAuthenticatedUser(
   if (!verified) {
     return {
       response: NextResponse.json(
-        {
-          error:
-            "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
+        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
         { status: 401 }
       ),
     };
@@ -52,11 +57,7 @@ async function getAuthenticatedUser(
     .maybeSingle();
 
   if (userError) {
-    console.error(
-      "お気に入りAPIのユーザー取得エラー:",
-      userError.message
-    );
-
+    console.error("お気に入りAPIのユーザー取得エラー:", userError.message);
     return {
       response: NextResponse.json(
         { error: "ユーザー情報の取得に失敗しました" },
@@ -68,18 +69,14 @@ async function getAuthenticatedUser(
   if (!user) {
     return {
       response: NextResponse.json(
-        {
-          error:
-            "ユーザーが見つかりません。先にユーザー登録を行ってください。",
-        },
+        { error: "ユーザーが見つかりません。先にユーザー登録を行ってください。" },
         { status: 404 }
       ),
     };
   }
 
-  return { userId: user.id, userType: user.user_type };
+  return { userId: user.id, userType: user.user_type, proxyContext: null };
 }
-
 function getTargetEntityId(body: unknown, userType: string): string | null {
   const field = userType === "facility"
     ? "targetPerformerId"
@@ -101,6 +98,13 @@ export async function GET(request: NextRequest) {
 
     if ("response" in auth) {
       return auth.response;
+    }
+
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(auth.proxyContext, request, auth.userType === "facility" ? "facility_favorites_list_view" : "performer_favorites_list_view");
+      if (!audit.success) {
+        return NextResponse.json({ error: "代理操作の監査記録に失敗しました" }, { status: 500 });
+      }
     }
 
     const {
@@ -291,6 +295,10 @@ export async function POST(request: NextRequest) {
       return auth.response;
     }
 
+    if (auth.proxyContext && !isSameOriginRequest(request)) {
+      return NextResponse.json({ error: "不正なリクエストです" }, { status: 403 });
+    }
+
     const body: unknown = await request.json();
     const targetEntityId = getTargetEntityId(body, auth.userType);
 
@@ -350,6 +358,13 @@ export async function POST(request: NextRequest) {
         { error: "自分自身をお気に入りには登録できません" },
         { status: 400 }
       );
+    }
+
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(auth.proxyContext, request, 'favorite_add', { targetUserId });
+      if (!audit.success) {
+        return NextResponse.json({ error: "代理操作の監査記録に失敗しました" }, { status: 500 });
+      }
     }
 
     const {
@@ -416,6 +431,10 @@ export async function DELETE(request: NextRequest) {
       return auth.response;
     }
 
+    if (auth.proxyContext && !isSameOriginRequest(request)) {
+      return NextResponse.json({ error: "不正なリクエストです" }, { status: 403 });
+    }
+
     const body: unknown = await request.json();
     const targetEntityId = getTargetEntityId(body, auth.userType);
 
@@ -468,6 +487,13 @@ export async function DELETE(request: NextRequest) {
         { status: 404 }
       );
     }
+    if (auth.proxyContext) {
+      const audit = await logProxyOperation(auth.proxyContext, request, 'favorite_remove', { targetUserId });
+      if (!audit.success) {
+        return NextResponse.json({ error: "代理操作の監査記録に失敗しました" }, { status: 500 });
+      }
+    }
+
 
     const { error: deleteError } = await supabase
       .from("favorites")

@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import liff from "@line/liff";
 import AnnouncementTicker from "@/components/AnnouncementTicker";
 import LegalFooter from "@/components/LegalFooter";
-import { getHomeSession, setHomeSession, updateHomeCoinBalance } from "@/lib/home-session-cache";
+import {
+  getHomeSession,
+  setHomeSession,
+  updateHomeCoinBalance,
+} from "@/lib/home-session-cache";
 
 type MenuKey = "home" | "offers" | "matches" | "recruit" | "other";
 
@@ -37,50 +41,32 @@ const menuConfig: Record<
 > = {
   offers: {
     icon: "🔎",
-    title: "オファー",
-    description: "演奏案件やイベント、レッスンなどを探します。",
+    title: "各種オファー",
+    description: "演奏依頼・招待案件・イベントやセッションを切り替えて確認できます。",
     items: [
       {
-        icon: "🎵",
-        title: "演奏依頼",
-        description: "施設が募集する演奏依頼に応募します",
-        path: "/performer/requests?type=performance",
-      },
-      {
-        icon: "🎪",
-        title: "イベント・セッション",
-        description: "フェスなどのイベントやジャムセッションなどに参加します",
-        path: "/performer/requests?type=event",
-      },
-      {
-        icon: "🎹",
-        title: "レッスンを受講",
-        description: "開催中のレッスンを探して参加します",
-        path: "/performer/lesson?mode=others",
+        icon: "🗺️",
+        title: "地図から探す",
+        description: "演奏依頼・イベント・レッスン・ライブなどを地図から探します。",
+        path: "/performer/map",
       },
       {
         icon: "🎤",
-        title: "ライブ観客募集",
-        description: "他の演奏者やバンドが主催するライブを探します",
+        title: "ライブ観覧",
+        description: "他の演奏者やバンドが主催するライブを探して参加できます。",
         path: "/performer/live-events?mode=discover",
+      },
+      {
+        icon: "🎹",
+        title: "レッスン受講",
+        description: "開催中のレッスンを探して参加できます。",
+        path: "/performer/lesson?mode=others",
       },
       {
         icon: "🏠",
         title: "レンタル",
-        description: "借りることのできる施設や場所などを探します",
+        description: "借りることのできる施設や場所、またレンタルできる楽器などを探します",
         path: "/performer/requests?type=rental",
-      },
-      {
-        icon: "✉️",
-        title: "招待案件",
-        description: "施設から直接依頼を受けた案件を確認します",
-        path: "/performer/invitations",
-      },
-      {
-        icon: "🗺️",
-        title: "地図から探す",
-        description: "条件の合うオファーを地図から探します",
-        path: "/performer/map",
       },
     ],
   },
@@ -153,8 +139,8 @@ const mainMenus: Array<{
   {
     key: "offers",
     icon: "🔎",
-    title: "オファー",
-    description: "案件を探したり、招待を確認したりできます。",
+    title: "各種オファー",
+    description: "演奏依頼・招待案件・イベントやセッションを切り替えて確認できます。",
     style: "border-blue-200 bg-blue-50 active:bg-blue-100",
   },
   {
@@ -177,14 +163,17 @@ export default function PerformerHomePage() {
   const router = useRouter();
 
   const [menu, setMenu] = useState<MenuKey>("home");
+  const [offerTab, setOfferTab] = useState<"performance" | "invitations" | "events">("performance");
 
   useEffect(() => {
     const requestedMenu = new URLSearchParams(window.location.search).get("menu");
     const validMenus: MenuKey[] = ["home", "offers", "matches", "recruit", "other"];
+
     if (requestedMenu && validMenus.includes(requestedMenu as MenuKey)) {
       setMenu(requestedMenu as MenuKey);
     }
   }, []);
+
   const [coinBalance, setCoinBalance] = useState<number | null>(null);
   const [coinLoading, setCoinLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -196,10 +185,96 @@ export default function PerformerHomePage() {
 
     async function loadUserData() {
       try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
-        if (!liffId) throw new Error("LINEログインの設定がありません");
+        const sessionResponse = await fetch(
+          "/api/proxy-operation/session",
+          {
+            cache: "no-store",
+            credentials: "same-origin",
+          }
+        );
 
-        await liff.init({ liffId, withLoginOnExternalBrowser: true });
+        const sessionData = await sessionResponse.json().catch(() => ({}));
+
+        if (!sessionResponse.ok) {
+          throw new Error(
+            sessionData.error || "代理操作状態を確認できませんでした"
+          );
+        }
+
+        if (sessionData.active) {
+          if (sessionData.role !== "performer") {
+            throw new Error(
+              "演奏者アカウント用の代理セッションではありません"
+            );
+          }
+
+          const [profileResponse, coinResponse, performerResponse] =
+            await Promise.all([
+              fetch("/api/users", {
+                cache: "no-store",
+                credentials: "same-origin",
+              }),
+              fetch("/api/coins/balance", {
+                cache: "no-store",
+                credentials: "same-origin",
+              }),
+              fetch("/api/performers/profile", {
+                cache: "no-store",
+                credentials: "same-origin",
+              }),
+            ]);
+
+          const [profileData, coinData, performerData] = await Promise.all([
+            profileResponse.json().catch(() => ({})),
+            coinResponse.json().catch(() => ({})),
+            performerResponse.json().catch(() => ({})),
+          ]);
+
+          if (!profileResponse.ok || !profileData.user) {
+            throw new Error(
+              profileData.error || "代理対象のプロフィールを取得できません"
+            );
+          }
+
+          if (
+            profileData.user.user_type !== "performer" ||
+            profileData.user.account_status !== "active"
+          ) {
+            throw new Error(
+              "代理対象の演奏者アカウントを確認できません"
+            );
+          }
+
+          if (!coinResponse.ok) {
+            throw new Error(
+              coinData.error || "コイン残高を取得できません"
+            );
+          }
+
+          if (!performerResponse.ok || !performerData.performer) {
+            throw new Error(
+              performerData.error || "演奏者プロフィールを取得できません"
+            );
+          }
+
+          if (!cancelled) {
+            setProfile(profileData.user as UserProfile);
+            setCoinBalance(Number(coinData.coinBalance ?? 0));
+          }
+
+          return;
+        }
+
+        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+
+        if (!liffId) {
+          throw new Error("LINEログインの設定がありません");
+        }
+
+        await liff.init({
+          liffId,
+          withLoginOnExternalBrowser: true,
+        });
 
         if (!liff.isLoggedIn()) {
           liff.login();
@@ -207,51 +282,91 @@ export default function PerformerHomePage() {
         }
 
         const accessToken = liff.getAccessToken();
+
         if (!accessToken) {
-          throw new Error("LINEのアクセストークンを取得できません。再ログインしてください。");
+          throw new Error(
+            "LINEのアクセストークンを取得できません。再ログインしてください。"
+          );
         }
 
-        const cached = getHomeSession<UserProfile>("performer", accessToken);
+        const cached = getHomeSession<UserProfile>(
+          "performer",
+          accessToken
+        );
+
         if (cached) {
-          setProfile(cached.profile);
-          setCoinBalance(cached.coinBalance);
-          setAuthLoading(false);
-          setCoinLoading(false);
+          if (!cancelled) {
+            setProfile(cached.profile);
+            setCoinBalance(cached.coinBalance);
+            setAuthLoading(false);
+            setCoinLoading(false);
+          }
 
           const refreshBalance = async () => {
             try {
               const response = await fetch("/api/coins/balance", {
-                headers: { Authorization: `Bearer ${accessToken}` },
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                },
                 cache: "no-store",
               });
+
               if (response.status === 401 || response.status === 404) {
                 window.location.replace("/");
                 return;
               }
+
               const data = await response.json().catch(() => ({}));
-              if (!response.ok) throw new Error(data.error || "コイン残高の更新に失敗しました");
+
+              if (!response.ok) {
+                throw new Error(
+                  data.error || "コイン残高の更新に失敗しました"
+                );
+              }
+
               const balance = Number(data.coinBalance ?? 0);
-              if (!cancelled) setCoinBalance(balance);
-              updateHomeCoinBalance("performer", accessToken, balance);
+
+              if (!cancelled) {
+                setCoinBalance(balance);
+              }
+
+              updateHomeCoinBalance(
+                "performer",
+                accessToken,
+                balance
+              );
             } catch (error) {
               console.error("コイン残高更新エラー:", error);
             }
           };
+
           void refreshBalance();
           return;
         }
 
-        const headers = { Authorization: `Bearer ${accessToken}` };
-        const profileResponse = await fetch("/api/users", { headers, cache: "no-store" });
+        const headers = {
+          Authorization: `Bearer ${accessToken}`,
+        };
 
-        if (profileResponse.status === 401 || profileResponse.status === 404) {
+        const profileResponse = await fetch("/api/users", {
+          headers,
+          cache: "no-store",
+        });
+
+        if (
+          profileResponse.status === 401 ||
+          profileResponse.status === 404
+        ) {
           window.location.replace("/");
           return;
         }
 
         const profileData = await profileResponse.json().catch(() => ({}));
+
         if (!profileResponse.ok || !profileData.user) {
-          throw new Error(profileData.error || "ユーザー情報を確認できません");
+          throw new Error(
+            profileData.error || "ユーザー情報を確認できません"
+          );
         }
 
         if (profileData.user.account_status === "pending_approval") {
@@ -264,39 +379,74 @@ export default function PerformerHomePage() {
             window.location.replace("/facility/home");
             return;
           }
+
           throw new Error("アカウント種別を確認できません");
         }
 
-        const performerResponse = await fetch("/api/performers/profile", { headers, cache: "no-store" });
+        const performerResponse = await fetch(
+          "/api/performers/profile",
+          {
+            headers,
+            cache: "no-store",
+          }
+        );
+
         if (performerResponse.status === 404) {
           window.location.replace("/performer");
           return;
         }
+
         if (!performerResponse.ok) {
           const data = await performerResponse.json().catch(() => ({}));
-          throw new Error(data.error || "演奏者プロフィールを確認できません");
+
+          throw new Error(
+            data.error || "演奏者プロフィールを確認できません"
+          );
         }
 
         const user = profileData.user as UserProfile;
-        if (!cancelled) setProfile(user);
 
-        const coinResponse = await fetch("/api/coins/balance", { headers, cache: "no-store" });
-        if (coinResponse.status === 401 || coinResponse.status === 404) {
+        if (!cancelled) {
+          setProfile(user);
+        }
+
+        const coinResponse = await fetch("/api/coins/balance", {
+          headers,
+          cache: "no-store",
+        });
+
+        if (
+          coinResponse.status === 401 ||
+          coinResponse.status === 404
+        ) {
           window.location.replace("/");
           return;
         }
+
         const coinData = await coinResponse.json().catch(() => ({}));
+
         if (!coinResponse.ok) {
-          throw new Error(coinData.error || "コイン残高の取得に失敗しました");
+          throw new Error(
+            coinData.error || "コイン残高の取得に失敗しました"
+          );
         }
 
         const balance = Number(coinData.coinBalance ?? 0);
+
         setHomeSession("performer", accessToken, user, balance);
-        if (!cancelled) setCoinBalance(balance);
+
+        if (!cancelled) {
+          setCoinBalance(balance);
+        }
       } catch (error) {
         console.error("ユーザー情報取得エラー:", error);
+
         if (!cancelled) {
-          setAuthError(error instanceof Error ? error.message : "アカウント情報を確認できませんでした");
+          setAuthError(
+            error instanceof Error
+              ? error.message
+              : "アカウント情報を確認できませんでした"
+          );
         }
       } finally {
         if (!cancelled) {
@@ -307,15 +457,19 @@ export default function PerformerHomePage() {
     }
 
     void loadUserData();
+
     return () => {
       cancelled = true;
     };
   }, []);
+
   const openMenu = (selected: Exclude<MenuKey, "home">) => {
     setMenu(selected);
+
     const url = new URL(window.location.href);
     url.searchParams.set("menu", selected);
     window.history.replaceState(null, "", url);
+
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -386,7 +540,10 @@ export default function PerformerHomePage() {
               <div className="mt-2 flex items-center gap-3">
                 <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-white shadow-sm">
                   {avatarEmoji ? (
-                    <span className="text-3xl" aria-label="プロフィールアイコン">
+                    <span
+                      className="text-3xl"
+                      aria-label="プロフィールアイコン"
+                    >
                       {avatarEmoji}
                     </span>
                   ) : avatarPicture ? (
@@ -512,18 +669,58 @@ export default function PerformerHomePage() {
                   👤
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-gray-900">マイページ</span>
+                  <span className="block font-bold text-gray-900">
+                    マイページ
+                  </span>
                   <span className="mt-1 block text-sm text-gray-600">
                     自分の情報やバンドを管理する
                   </span>
                 </span>
-                <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+                <span className="text-xl text-gray-400" aria-hidden="true">
+                  →
+                </span>
               </div>
             </button>
           </>
         ) : (
           <section className="mt-7 space-y-3">
-            {menuConfig[menu].items.map((item) => (
+            {menu === "offers" && (
+              <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="オファーの種類">
+                {([
+                  ["performance", "演奏依頼"],
+                  ["invitations", "招待案件"],
+                  ["events", "イベント・セッション"],
+                ] as const).map(([key, label]) => (
+                  <button key={key} type="button" role="tab" aria-selected={offerTab === key}
+                    onClick={() => setOfferTab(key)}
+                    className={`rounded-xl border px-2 py-3 text-sm font-bold ${offerTab === key ? "border-blue-600 bg-blue-600 text-white" : "border-gray-200 bg-white text-gray-700"}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {menu === "offers" ? (
+              <div className="space-y-3">
+                <button type="button" onClick={() => router.push(offerTab === "performance" ? "/performer/requests?type=performance" : offerTab === "invitations" ? "/performer/invitations" : "/performer/requests?type=event")}
+                  className="w-full rounded-2xl border border-gray-200 bg-white px-5 py-5 text-left shadow-sm active:bg-gray-50">
+                  <p className="font-bold text-gray-900">{offerTab === "performance" ? "演奏依頼を探す" : offerTab === "invitations" ? "招待案件を確認する" : "イベント・セッションを探す"}</p>
+                  <p className="mt-1 text-sm text-gray-500">{offerTab === "performance" ? "施設が募集する演奏依頼を確認できます。" : offerTab === "invitations" ? "施設から届いた直接依頼を確認できます。" : "イベントやセッションの募集を確認できます。"}</p>
+                </button>
+                {menuConfig["offers"].items.map((item) => (
+                  <button key={`${item.title}-${item.path}`} type="button" onClick={() => router.push(item.path)}
+                    className="w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-left shadow-sm active:bg-gray-50">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-xl">{item.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold text-gray-900">{item.title}</span>
+                        <span className="mt-1 block text-sm leading-5 text-gray-500">{item.description}</span>
+                      </span>
+                      <span className="text-xl text-gray-400" aria-hidden="true">→</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : menuConfig[menu].items.map((item) => (
               <button
                 key={`${item.title}-${item.path}`}
                 type="button"

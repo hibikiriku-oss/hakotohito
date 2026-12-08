@@ -2,6 +2,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +18,7 @@ const FETCH_APPLICATIONS = MAX_APPLICATIONS + 1;
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
+  Vary: "Authorization, Cookie",
 };
 
 const UUID_REGEX =
@@ -53,78 +60,92 @@ export async function GET(
       );
     }
 
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length).trim()
-      : "";
-
-    if (!idToken) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        401
-      );
-    }
-
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        401
-      );
-    }
-
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
     if (!supabaseUrl || !serviceRoleKey) {
       console.error("応募者API: Supabase環境変数が未設定です");
-
       return jsonResponse(
         { error: "サーバーの設定に問題があります" },
         500
       );
     }
 
-    const supabase = createClient(
-      supabaseUrl,
-      serviceRoleKey,
-      {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-        },
+    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
+
+    // 無効な代理セッションCookieがある場合は拒否する
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    let userId: string;
+
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return jsonResponse(
+          { error: "施設アカウントのみ閲覧できます。" },
+          403
+        );
       }
-    );
 
-    const lineUserId = verified.userId;
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length).trim()
+        : "";
 
-    // LINEユーザーを取得
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
+      if (!idToken) {
+        return jsonResponse(
+          {
+            error: "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          401
+        );
+      }
 
-    if (userError || !user) {
-      logDatabaseError("応募者API: ユーザー取得エラー", userError);
+      const verified = await verifyLineIdToken(idToken);
 
-      return jsonResponse(
-        { error: "ユーザー情報が見つかりません" },
-        404
-      );
+      if (!verified) {
+        return jsonResponse(
+          {
+            error: "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          401
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        logDatabaseError("応募者API: ユーザー取得エラー", userError);
+        return jsonResponse(
+          { error: "ユーザー情報が見つかりません" },
+          404
+        );
+      }
+
+      userId = user.id;
     }
 
     // 施設を取得
     const { data: facility, error: facilityError } = await supabase
       .from("facilities")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (facilityError || !facility) {
@@ -152,6 +173,23 @@ export async function GET(
         { error: "案件が見つかりません" },
         404
       );
+    }
+
+    // 対象施設の案件であることを確認してから代理操作を記録
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "facility_applications_list_view",
+        { request_id: requestId }
+      );
+
+      if (!audit.success) {
+        return jsonResponse(
+          { error: "操作記録に失敗したため処理を中止しました。" },
+          500
+        );
+      }
     }
 
     // 有効なマッチングの参加人数を全件集計

@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 type CompletionMatch = {
   id: string;
@@ -58,45 +62,114 @@ export async function POST(
   }
 ) {
   try {
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
+
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    // 代理操作による更新は同一オリジンからのみ許可
+    if (proxyContext && !isSameOriginRequest(request)) {
+      return NextResponse.json(
+        { error: "不正なリクエストです。" },
+        { status: 403 }
+      );
+    }
+
+    let userId: string;
+    let displayName: string | null = null;
+
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return NextResponse.json(
+          { error: "演奏者アカウントのみ利用できます" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+
+      const { data: targetUser, error: targetUserError } =
+        await supabase
+          .from("users")
+          .select("display_name")
+          .eq("id", userId)
+          .eq("account_status", "active")
+          .maybeSingle();
+
+      if (targetUserError) {
+        console.error(
+          "代理対象ユーザー取得エラー:",
+          targetUserError.code ?? "UNKNOWN"
+        );
+
+        return NextResponse.json(
+          { error: "ユーザー情報を取得できませんでした" },
+          { status: 500 }
+        );
+      }
+
+      if (!targetUser) {
+        return NextResponse.json(
+          { error: "有効なユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      displayName = targetUser.display_name;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+      const idToken = tokenMatch?.[1]?.trim();
+
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id, display_name")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return NextResponse.json(
+          { error: "ユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
+      displayName = user.display_name;
+    }
+
     const { id: matchId } = await params;
-    const authorization = request.headers.get("authorization");
-    const tokenMatch = authorization?.match(/^Bearer\s+(.+)$/i);
-    const idToken = tokenMatch?.[1]?.trim();
 
-    if (!idToken) {
-      return NextResponse.json(
-        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
-        { status: 401 }
-      );
-    }
-
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
-      return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
-      );
-    }
-
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id, display_name")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      return NextResponse.json(
-        { error: "ユーザーが見つかりません" },
-        { status: 404 }
-      );
-    }
-
+    // ----------------------------------------
+    // 2. 演奏者プロフィール取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id, name")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
@@ -106,7 +179,9 @@ export async function POST(
       );
     }
 
-    // マッチングを取得する。
+    // ----------------------------------------
+    // 3. マッチング取得
+    // ----------------------------------------
     // バンドの場合は採用時のリーダーに限定せず、現在のリーダーを後で確認する。
     const { data: rawMatch, error: matchError } = await supabase
       .from("matches")
@@ -125,6 +200,9 @@ export async function POST(
       );
     }
 
+    // ----------------------------------------
+    // 4. 演奏完了報告の権限確認
+    // ----------------------------------------
     // 個人マッチングの場合は、採用された演奏者本人だけが報告できる。
     if (!match.band_id && match.performer_id !== performer.id) {
       return NextResponse.json(
@@ -145,7 +223,10 @@ export async function POST(
         .maybeSingle();
 
       if (membershipError) {
-        console.error("バンドリーダー権限の確認エラー:", membershipError);
+        console.error(
+          "バンドリーダー権限の確認エラー:",
+          membershipError.code ?? "UNKNOWN"
+        );
 
         return NextResponse.json(
           { error: "操作権限を確認できませんでした" },
@@ -193,11 +274,37 @@ export async function POST(
       );
     }
 
+    // ----------------------------------------
+    // 5. 代理操作の監査ログ
+    // ----------------------------------------
+    // 演奏完了報告・確定処理などの変更を行う前に記録する。
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_match_completion_report",
+        {
+          match_id: match.id,
+          band_id: match.band_id,
+        }
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録に失敗したため完了報告を処理できません" },
+          { status: 500 }
+        );
+      }
+    }
+
     // このリクエストで新たに演奏者の完了報告を登録したかを記録する。
     // 既存の報告を再送する操作で通知が重複しないようにする。
     let performerReportedNow = false;
 
-    // 演奏者の完了報告を記録。既存の報告日時は上書きしない。
+    // ----------------------------------------
+    // 6. 演奏者の完了報告を記録
+    // ----------------------------------------
+    // 既存の報告日時は上書きしない。
     if (!match.performer_completion_reported_at) {
       const { data: performanceRequest, error: requestError } =
         await supabase
@@ -207,7 +314,11 @@ export async function POST(
           .maybeSingle();
 
       if (requestError || !performanceRequest?.performance_date) {
-        console.error("演奏予定日の取得エラー:", requestError);
+        console.error(
+          "演奏予定日の取得エラー:",
+          requestError?.code ?? "UNKNOWN"
+        );
+
         return NextResponse.json(
           { error: "演奏予定日を確認できませんでした" },
           { status: 500 }
@@ -237,7 +348,11 @@ export async function POST(
         .select("id");
 
       if (reportError) {
-        console.error("演奏者の完了報告エラー:", reportError);
+        console.error(
+          "演奏者の完了報告エラー:",
+          reportError.code ?? "UNKNOWN"
+        );
+
         return NextResponse.json(
           { error: "演奏完了の報告に失敗しました" },
           { status: 500 }
@@ -306,7 +421,9 @@ export async function POST(
       }
     }
 
-    // 最新の報告状況を取得する。
+    // ----------------------------------------
+    // 7. 最新の報告状況を取得
+    // ----------------------------------------
     const { data: latestRawMatch, error: latestMatchError } =
       await supabase
         .from("matches")
@@ -355,7 +472,7 @@ export async function POST(
     // 必要な値をここで固定する。
     const requestIdForNotification = latestMatch.request_id;
     const performerNameForNotification =
-      performer.name || user.display_name || "演奏者";
+      performer.name || displayName || "演奏者";
 
     // 施設へ通知する。通知失敗は完了報告・手数料処理に影響させない。
     // 双方の報告がそろった場合だけ、DB関数で完了確定と手数料処理を行う。
@@ -372,7 +489,11 @@ export async function POST(
       );
 
       if (rpcError) {
-        console.error("演奏完了RPCエラー:", rpcError);
+        console.error(
+          "演奏完了RPCエラー:",
+          rpcError.code ?? "UNKNOWN"
+        );
+
         return NextResponse.json(
           { error: "演奏完了の確定に失敗しました" },
           { status: 500 }
@@ -425,7 +546,10 @@ export async function POST(
       message: "演奏完了を報告しました。施設側の確認を待っています",
     });
   } catch (error) {
-    console.error("演奏完了APIエラー:", error);
+    console.error(
+      "演奏完了APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return NextResponse.json(
       { error: "演奏完了処理に失敗しました" },

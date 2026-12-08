@@ -1,19 +1,16 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import {
+  getProxyOperationContextOrThrow,
+  logProxyOperation,
+} from "@/lib/proxy-operation";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  throw new Error("Supabase environment variables are not configured");
-}
-
-const supabase = createClient(supabaseUrl, supabaseKey);
+const supabase = createLazySupabaseClient(undefined);
 
 const noStoreHeaders = {
-  "Cache-Control": "no-store",
+  "Cache-Control": "no-store, no-cache, must-revalidate",
 };
 
 type RouteContext = {
@@ -25,51 +22,6 @@ export async function GET(
   context: RouteContext
 ) {
   try {
-    const authorization = request.headers.get("authorization");
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const token = match?.[1]?.trim() ?? "";
-
-    if (!token) {
-      return NextResponse.json(
-        { error: "ログインが必要です" },
-        { status: 401, headers: noStoreHeaders }
-      );
-    }
-
-    const verified = await verifyLineBearerToken(token);
-
-    if (!verified?.userId) {
-      return NextResponse.json(
-        {
-          error:
-            "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401, headers: noStoreHeaders }
-      );
-    }
-
-    const { data: viewer, error: viewerError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .maybeSingle();
-
-    if (viewerError) {
-      console.error("Viewer account lookup failed:", viewerError.code ?? "UNKNOWN");
-      return NextResponse.json(
-        { error: "ユーザー情報の確認に失敗しました" },
-        { status: 500, headers: noStoreHeaders }
-      );
-    }
-
-    if (!viewer) {
-      return NextResponse.json(
-        { error: "有効なユーザーとして認証できません" },
-        { status: 403, headers: noStoreHeaders }
-      );
-    }
-
     const { id } = await context.params;
 
     if (!id) {
@@ -77,6 +29,70 @@ export async function GET(
         { error: "演奏者IDが指定されていません" },
         { status: 400, headers: noStoreHeaders }
       );
+    }
+
+    const proxyContext = await getProxyOperationContextOrThrow(request);
+    let viewerUserId: string | null = null;
+
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return NextResponse.json(
+          { error: "演奏者アカウントで操作してください" },
+          { status: 403, headers: noStoreHeaders }
+        );
+      }
+
+      viewerUserId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const match = authorization?.match(/^Bearer\s+(.+)$/i);
+      const token = match?.[1]?.trim() ?? "";
+
+      if (!token) {
+        return NextResponse.json(
+          { error: "ログインが必要です" },
+          { status: 401, headers: noStoreHeaders }
+        );
+      }
+
+      const verified = await verifyLineBearerToken(token);
+
+      if (!verified?.userId) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401, headers: noStoreHeaders }
+        );
+      }
+
+      const { data: viewer, error: viewerError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (viewerError) {
+        console.error(
+          "Viewer account lookup failed:",
+          viewerError.code ?? "UNKNOWN"
+        );
+        return NextResponse.json(
+          { error: "ユーザー情報の確認に失敗しました" },
+          { status: 500, headers: noStoreHeaders }
+        );
+      }
+
+      if (!viewer) {
+        return NextResponse.json(
+          { error: "有効なユーザーとして認証できません" },
+          { status: 403, headers: noStoreHeaders }
+        );
+      }
+
+      viewerUserId = viewer.id;
     }
 
     const { data: performer, error: performerError } = await supabase
@@ -99,6 +115,29 @@ export async function GET(
         { error: "演奏者が見つかりません" },
         { status: 404, headers: noStoreHeaders }
       );
+    }
+
+    // 代理操作では、自分が操作している演奏者の評価だけを閲覧可能にする。
+    if (proxyContext && performer.user_id !== viewerUserId) {
+      return NextResponse.json(
+        { error: "この演奏者の評価を閲覧する権限がありません" },
+        { status: 403, headers: noStoreHeaders }
+      );
+    }
+
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_reviews_view"
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録を保存できないため閲覧を中止しました" },
+          { status: 500, headers: noStoreHeaders }
+        );
+      }
     }
 
     const { data: completedMatches, error: matchesError } =

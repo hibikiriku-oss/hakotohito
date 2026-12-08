@@ -1,60 +1,137 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-        const { id: matchId } = await params;
+    // ----------------------------------------
+    // 1. 代理セッション確認
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
 
-    if (!idToken) {
+    // 代理操作による更新は同一オリジンからのみ許可
+    if (proxyContext && !isSameOriginRequest(request)) {
       return NextResponse.json(
-        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
-        { status: 401 }
+        { error: "不正なリクエストです。" },
+        { status: 403 }
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
+    if (proxyContext && proxyContext.targetRole !== "performer") {
       return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
+        { error: "演奏者アカウントのみ利用できます" },
+        { status: 403 }
       );
     }
 
-    const lineUserId = verified.userId;
+    const { id: matchId } = await params;
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
+    if (!UUID_PATTERN.test(matchId)) {
       return NextResponse.json(
-        { error: "ユーザーが見つかりません" },
-        { status: 404 }
+        { error: "マッチングIDが不正です" },
+        { status: 400 }
       );
     }
 
+    // ----------------------------------------
+    // 2. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    let userId: string;
+
+    if (proxyContext) {
+      userId = proxyContext.targetUserId;
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("id", userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (userError) {
+        console.error(
+          "代理対象ユーザー取得エラー:",
+          userError.code ?? "UNKNOWN"
+        );
+
+        return NextResponse.json(
+          { error: "ユーザー情報を取得できませんでした" },
+          { status: 500 }
+        );
+      }
+
+      if (!user) {
+        return NextResponse.json(
+          { error: "ユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken =
+        authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return NextResponse.json(
+          { error: "ユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
+    }
+
+    // ----------------------------------------
+    // 3. 演奏者プロフィール取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
@@ -64,7 +141,9 @@ export async function POST(
       );
     }
 
-    // マッチングを取得し、個人かバンドかを確認する
+    // ----------------------------------------
+    // 4. マッチング取得
+    // ----------------------------------------
     const { data: match, error: matchError } = await supabase
       .from("matches")
       .select("id, performer_id, band_id")
@@ -72,7 +151,10 @@ export async function POST(
       .maybeSingle();
 
     if (matchError) {
-      console.error("取り下げ同意対象の取得エラー:", matchError);
+      console.error(
+        "取り下げ同意対象の取得エラー:",
+        matchError.code ?? "UNKNOWN"
+      );
 
       return NextResponse.json(
         { error: "マッチング情報の取得に失敗しました" },
@@ -87,6 +169,9 @@ export async function POST(
       );
     }
 
+    // ----------------------------------------
+    // 5. 同意権限の確認
+    // ----------------------------------------
     if (match.band_id) {
       // バンドマッチングは、現在のアクティブなリーダーだけが同意可能
       const { data: membership, error: membershipError } = await supabase
@@ -98,7 +183,10 @@ export async function POST(
         .maybeSingle();
 
       if (membershipError) {
-        console.error("バンド取り下げ同意権限の確認エラー:", membershipError);
+        console.error(
+          "バンド取り下げ同意権限の確認エラー:",
+          membershipError.code ?? "UNKNOWN"
+        );
 
         return NextResponse.json(
           { error: "操作権限を確認できませんでした" },
@@ -122,6 +210,32 @@ export async function POST(
       }
     }
 
+    // ----------------------------------------
+    // 6. 代理操作の監査ログ
+    // ----------------------------------------
+    // DB関数による更新より先に記録する。
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_completion_dispute_agreed",
+        {
+          match_id: match.id,
+          band_id: match.band_id,
+        }
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録に失敗したため同意を登録できません" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 7. 取り下げへの同意を登録
+    // ----------------------------------------
     const { data, error } = await supabase.rpc(
       "agree_completion_dispute",
       {
@@ -131,7 +245,10 @@ export async function POST(
     );
 
     if (error) {
-      console.error("演奏者側の取り下げ同意エラー:", error);
+      console.error(
+        "演奏者側の取り下げ同意エラー:",
+        error.code ?? "UNKNOWN"
+      );
 
       if (error.message.includes("no_active_dispute")) {
         return NextResponse.json(
@@ -155,7 +272,10 @@ export async function POST(
 
     return NextResponse.json(data);
   } catch (error) {
-    console.error("演奏者側の取り下げ同意APIエラー:", error);
+    console.error(
+      "演奏者側の取り下げ同意APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return NextResponse.json(
       { error: "取り下げへの同意処理に失敗しました" },

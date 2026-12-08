@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -8,75 +14,117 @@ function privateJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(body, { ...init, headers });
 }
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 export async function GET(request: NextRequest) {
   try {
-    // LINE IDトークンを検証
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return privateJson(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return privateJson(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントのみ閲覧できます" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      // LINE IDトークンを検証
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
+
+      if (!idToken) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      // 通常ユーザーは検証済みLINE IDからDBユーザーを特定
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const lineUserId = verified.userId;
-
-    // ユーザーを取得
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
-
-      return privateJson(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    // 演奏者プロフィールを取得
+    // ----------------------------------------
+    // 2. 演奏者プロフィールを取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id, user_id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
-      console.error("演奏者取得エラー:", performerError);
-
       return privateJson(
         { error: "演奏者プロフィールが見つかりません" },
         { status: 404 }
       );
     }
 
-    // 施設からの直接依頼を取得
+    // ----------------------------------------
+    // 3. 代理操作の監査ログ
+    // ----------------------------------------
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_invitations_list_view",
+        { performer_id: performer.id }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録に失敗したため閲覧を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 4. 施設からの直接依頼を取得
+    // ----------------------------------------
     const {
       data: applications,
       error: applicationsError,
@@ -98,7 +146,10 @@ export async function GET(request: NextRequest) {
       .order("created_at", { ascending: false });
 
     if (applicationsError) {
-      console.error("依頼取得エラー:", applicationsError);
+      console.error(
+        "依頼取得エラー:",
+        applicationsError.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "演奏依頼の取得に失敗しました" },
@@ -111,7 +162,9 @@ export async function GET(request: NextRequest) {
       return privateJson({ invitations: [] });
     }
 
-    // 案件IDを重複なく取得
+    // ----------------------------------------
+    // 5. 案件IDを重複なく取得
+    // ----------------------------------------
     const requestIds = [
       ...new Set(
         applications
@@ -124,7 +177,9 @@ export async function GET(request: NextRequest) {
       return privateJson({ invitations: [] });
     }
 
-    // 案件情報をまとめて取得
+    // ----------------------------------------
+    // 6. 案件情報をまとめて取得
+    // ----------------------------------------
     const {
       data: performanceRequests,
       error: requestsError,
@@ -136,7 +191,10 @@ export async function GET(request: NextRequest) {
       .in("id", requestIds);
 
     if (requestsError) {
-      console.error("案件取得エラー:", requestsError);
+      console.error(
+        "案件取得エラー:",
+        requestsError.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "案件情報の取得に失敗しました" },
@@ -149,7 +207,9 @@ export async function GET(request: NextRequest) {
       (performanceRequests || []).map((item) => [item.id, item])
     );
 
-    // 必要な施設IDを重複なく取得
+    // ----------------------------------------
+    // 7. 必要な施設IDを重複なく取得
+    // ----------------------------------------
     const facilityIds = [
       ...new Set(
         (performanceRequests || [])
@@ -158,7 +218,9 @@ export async function GET(request: NextRequest) {
       ),
     ];
 
-    // 施設情報をまとめて取得
+    // ----------------------------------------
+    // 8. 施設情報をまとめて取得
+    // ----------------------------------------
     const facilityMap = new Map();
 
     if (facilityIds.length > 0) {
@@ -171,7 +233,10 @@ export async function GET(request: NextRequest) {
         .in("id", facilityIds);
 
       if (facilitiesError) {
-        console.error("施設取得エラー:", facilitiesError);
+        console.error(
+          "施設取得エラー:",
+          facilitiesError.code ?? "UNKNOWN"
+        );
 
         return privateJson(
           { error: "施設情報の取得に失敗しました" },
@@ -184,27 +249,21 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 取得済みデータを組み合わせる
+    // ----------------------------------------
+    // 9. 取得済みデータを組み合わせる
+    // ----------------------------------------
     const invitations = [];
 
     for (const application of applications) {
       const performanceRequest = requestMap.get(application.request_id);
 
       if (!performanceRequest) {
-        console.error(
-          "案件情報が見つかりません:",
-          application.request_id
-        );
         continue;
       }
 
       const facility = facilityMap.get(performanceRequest.facility_id);
 
       if (!facility) {
-        console.error(
-          "施設情報が見つかりません:",
-          performanceRequest.facility_id
-        );
         continue;
       }
 
@@ -223,7 +282,10 @@ export async function GET(request: NextRequest) {
 
     return privateJson({ invitations });
   } catch (error) {
-    console.error("演奏依頼取得APIエラー:", error);
+    console.error(
+      "演奏依頼取得APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return privateJson(
       { error: "サーバーエラーが発生しました" },

@@ -24,12 +24,42 @@ export default function FacilityHomePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [proxyActive, setProxyActive] = useState(false);
+  const [proxyStopping, setProxyStopping] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadUserData() {
       try {
+        const sessionResponse = await fetch("/api/proxy-operation/session", { cache: "no-store", credentials: "same-origin" });
+        const sessionData = await sessionResponse.json().catch(() => ({}));
+        if (!sessionResponse.ok) throw new Error(sessionData.error || "代理操作状態を確認できませんでした");
+        if (sessionData.active) {
+          if (!cancelled) setProxyActive(true);
+          if (sessionData.role !== "facility") throw new Error("施設アカウント用の代理セッションではありません");
+          const [profileResponse, coinResponse, facilityResponse] = await Promise.all([
+            fetch("/api/users", { cache: "no-store", credentials: "same-origin" }),
+            fetch("/api/coins/balance", { cache: "no-store", credentials: "same-origin" }),
+            fetch("/api/facilities", { cache: "no-store", credentials: "same-origin" }),
+          ]);
+          const [profileData, coinData, facilityData] = await Promise.all([
+            profileResponse.json().catch(() => ({})),
+            coinResponse.json().catch(() => ({})),
+            facilityResponse.json().catch(() => ({})),
+          ]);
+          if (!profileResponse.ok || !profileData.user) throw new Error(profileData.error || "代理対象のプロフィールを取得できません");
+          if (profileData.user.user_type !== "facility" || profileData.user.account_status !== "active") throw new Error("代理対象の施設アカウントを確認できません");
+          if (!coinResponse.ok) throw new Error(coinData.error || "コイン残高を取得できません");
+          if (!facilityResponse.ok || !facilityData.facility) throw new Error(facilityData.error || "施設プロフィールを取得できません");
+          if (!cancelled) {
+            setProfile(profileData.user as UserProfile);
+            setCoinBalance(Number(coinData.coinBalance ?? 0));
+            setProxyActive(true);
+          }
+          return;
+        }
+
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
         if (!liffId) throw new Error("LINEログインの設定がありません");
 
@@ -165,6 +195,27 @@ export default function FacilityHomePage() {
             {authError ||
               "有効な施設アカウントが見つかりません。"}
           </p>
+          {proxyActive && (
+            <button
+              type="button"
+              disabled={proxyStopping}
+              onClick={async () => {
+                setProxyStopping(true);
+                try {
+                  const response = await fetch("/api/proxy-operation/stop", { method: "POST", credentials: "same-origin" });
+                  const data = await response.json().catch(() => ({}));
+                  if (!response.ok) throw new Error(data.error || "代理操作を終了できませんでした");
+                  window.location.assign("/admin/coins");
+                } catch (error) {
+                  window.alert(error instanceof Error ? error.message : "代理操作を終了できませんでした");
+                  setProxyStopping(false);
+                }
+              }}
+              className="mt-3 w-full rounded-xl bg-amber-700 px-4 py-3 font-bold text-white disabled:opacity-50"
+            >
+              {proxyStopping ? "終了中..." : "代理操作を終了"}
+            </button>
+          )}
 
           <button
             type="button"
@@ -182,6 +233,27 @@ export default function FacilityHomePage() {
     <main className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto min-h-screen px-4 py-6">
         <AnnouncementTicker />
+        {proxyActive && (
+          <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-bold text-amber-900">管理者による施設アカウント代理操作中</p>
+              <button type="button" disabled={proxyStopping} onClick={async () => {
+                setProxyStopping(true);
+                try {
+                  const response = await fetch("/api/proxy-operation/stop", { method: "POST", credentials: "same-origin" });
+                  const data = await response.json().catch(() => ({}));
+                  if (!response.ok) throw new Error(data.error || "代理操作を終了できませんでした");
+                  window.location.assign("/admin/coins");
+                } catch (error) {
+                  window.alert(error instanceof Error ? error.message : "代理操作を終了できませんでした");
+                  setProxyStopping(false);
+                }
+              }} className="shrink-0 rounded-lg bg-amber-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                {proxyStopping ? "終了中..." : "代理操作を終了"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ヘッダー */}
         <header className="pt-2 pb-6">

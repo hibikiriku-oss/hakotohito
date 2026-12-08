@@ -1,7 +1,18 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { drainLineNotificationOutbox, enqueueLineNotification } from "@/lib/line-notification-outbox";
+import {
+  drainLineNotificationOutbox,
+  enqueueLineNotification,
+} from "@/lib/line-notification-outbox";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +20,7 @@ export const dynamic = "force-dynamic";
 const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
   Pragma: "no-cache",
-  Vary: "Authorization",
+  Vary: "Authorization, Cookie",
 };
 
 const UUID_REGEX =
@@ -109,82 +120,117 @@ export async function POST(
     }
 
     // ----------------------------------------
-    // 2. LINE本人確認
+    // 2. 通常LINE認証または管理者代理セッション
     // ----------------------------------------
-    const authorization = request.headers.get("authorization");
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const idToken = match?.[1]?.trim();
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        401
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string | null = proxyContext
+      ? proxyContext.targetUserId
+      : null;
+    let normalLineUserId: string | null = null;
 
-    if (!verified) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        401
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return jsonResponse(
+          { error: "施設アカウントのみ操作できます。" },
+          403
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return jsonResponse(
+          { error: "不正なリクエストです。" },
+          403
+        );
+      }
+
+    } else {
+      const authorization = request.headers.get("authorization");
+      const match = authorization?.match(/^Bearer\s+(.+)$/i);
+      const idToken = match?.[1]?.trim();
+
+      if (!idToken) {
+        return jsonResponse(
+          {
+            error: "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          401
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return jsonResponse(
+          {
+            error: "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          401
+        );
+      }
+
+      normalLineUserId = verified.userId;
     }
 
     // ----------------------------------------
     // 3. Supabase環境変数確認
     // ----------------------------------------
-    const supabaseUrl =
-      process.env.NEXT_PUBLIC_SUPABASE_URL;
-
-    const serviceRoleKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
     if (!supabaseUrl || !serviceRoleKey) {
-      console.error(
-        "採用API: Supabase環境変数が未設定です"
-      );
-
+      console.error("採用API: Supabase環境変数が未設定です");
       return jsonResponse(
         { error: "サーバーの設定に問題があります。" },
         500
       );
     }
 
-    const supabase = createClient(
-      supabaseUrl,
-      serviceRoleKey,
-      {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-        },
-      }
-    );
+    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
 
     // ----------------------------------------
-    // 4. LINEユーザー取得
+    // 4. 通常ユーザーの場合のみLINEユーザーを取得
     // ----------------------------------------
-    const { data: user, error: userError } =
-      await supabase
+    if (!proxyContext) {
+      if (!normalLineUserId) {
+        return jsonResponse(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          401
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
         .from("users")
         .select("id, account_status")
-        .eq("line_user_id", verified.userId)
+        .eq("line_user_id", normalLineUserId)
         .eq("account_status", "active")
         .single();
 
-    if (userError || !user) {
-      logDatabaseError(
-        "採用API: ユーザー取得エラー",
-        userError
-      );
+      if (userError || !user) {
+        logDatabaseError("採用API: ユーザー取得エラー", userError);
+        return jsonResponse(
+          { error: "ユーザーが見つかりません。" },
+          404
+        );
+      }
 
+      userId = user.id;
+    }
+
+    if (!userId) {
       return jsonResponse(
-        { error: "ユーザーが見つかりません。" },
+        { error: "ユーザー情報が見つかりません。" },
         404
       );
     }
@@ -192,19 +238,14 @@ export async function POST(
     // ----------------------------------------
     // 5. 施設取得
     // ----------------------------------------
-    const { data: facility, error: facilityError } =
-      await supabase
-        .from("facilities")
-        .select("id")
-        .eq("user_id", user.id)
-        .single();
+    const { data: facility, error: facilityError } = await supabase
+      .from("facilities")
+      .select("id")
+      .eq("user_id", userId)
+      .single();
 
     if (facilityError || !facility) {
-      logDatabaseError(
-        "採用API: 施設取得エラー",
-        facilityError
-      );
-
+      logDatabaseError("採用API: 施設取得エラー", facilityError);
       return jsonResponse(
         { error: "施設情報が見つかりません。" },
         404
@@ -311,8 +352,27 @@ export async function POST(
     }
 
     // ----------------------------------------
-    // 10. DB関数で採用・コイン処理
+    // 10. 代理操作ログを記録してから採用処理
     // ----------------------------------------
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "facility_application_accept",
+        {
+          request_id: requestId,
+          application_id: applicationId,
+        }
+      );
+
+      if (!audit.success) {
+        return jsonResponse(
+          { error: "操作記録に失敗したため処理を中止しました。" },
+          500
+        );
+      }
+    }
+
     const {
       data: matchingResult,
       error: matchingError,
@@ -321,7 +381,7 @@ export async function POST(
       {
         p_request_id: requestId,
         p_application_id: applicationId,
-        p_facility_user_id: user.id,
+        p_facility_user_id: userId,
       }
     );
 
@@ -332,6 +392,7 @@ export async function POST(
       );
 
       const rawMatchingError = matchingError.message || "";
+
       if (/コイン不足|コインが不足|insufficient/i.test(rawMatchingError)) {
         const facilityIsPayer = /施設のコイン残高が不足/.test(rawMatchingError);
         let otherPartyLineUserId: string | null = null;
@@ -343,27 +404,38 @@ export async function POST(
             .select("users(line_user_id)")
             .eq("id", application.performer_id)
             .maybeSingle();
+
           const relatedUser = Array.isArray(performerForNotice?.users)
             ? performerForNotice.users[0]
             : performerForNotice?.users;
+
           otherPartyLineUserId = relatedUser?.line_user_id ?? null;
-          noticeText = "施設のコイン不足のためマッチングは保留されています。施設側のコイン補充後に、施設から再度採用処理を行います。";
-        } else {
+
+          noticeText =
+            "施設のコイン不足のためマッチングは保留されています。施設側のコイン補充後に、施設から再度採用処理を行います。";
+        } else if (!proxyContext) {
           const { data: facilityUserForNotice } = await supabase
             .from("users")
             .select("line_user_id")
-            .eq("id", user.id)
+            .eq("id", userId)
             .maybeSingle();
-          otherPartyLineUserId = facilityUserForNotice?.line_user_id ?? null;
-          noticeText = "演奏者のコイン不足のためマッチングは保留されています。演奏者がコインを補充した後、施設から再度採用処理を行います。";
+
+          otherPartyLineUserId =
+            facilityUserForNotice?.line_user_id ?? null;
+
+          noticeText =
+            "演奏者のコイン不足のためマッチングは保留されています。演奏者がコインを補充した後、施設から再度採用処理を行います。";
         }
 
-        if (typeof otherPartyLineUserId === "string" && otherPartyLineUserId) {
+        if (
+          typeof otherPartyLineUserId === "string" &&
+          otherPartyLineUserId
+        ) {
           await enqueueLineNotification(
             supabase,
             `matching_insufficient:${applicationId}:${facilityIsPayer ? "facility" : "performer"}`,
             otherPartyLineUserId,
-            noticeText,
+            noticeText
           );
         }
       }
@@ -431,7 +503,7 @@ export async function POST(
     } = await supabase
       .from("users")
       .select("coin_balance")
-      .eq("id", user.id)
+      .eq("id", userId)
       .single();
 
     if (balanceError || !facilityBalance) {
@@ -446,7 +518,11 @@ export async function POST(
 
     // 成立通知はmatches INSERTと同一トランザクションでOutboxへ登録済み。
     // ここで即時送信を試み、失敗分はcronが再送する。
-    const notificationResult = await drainLineNotificationOutbox(supabase, 20);
+    const notificationResult = await drainLineNotificationOutbox(
+      supabase,
+      20
+    );
+
     return jsonResponse({
       success: true,
       message: "マッチングが成立しました",

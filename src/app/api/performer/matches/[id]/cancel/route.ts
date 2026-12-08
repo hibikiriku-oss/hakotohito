@@ -1,12 +1,17 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,27 +25,71 @@ export async function POST(
   }
 ) {
   try {
-    const authorization = request.headers.get("authorization");
-    const idToken =
-      authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+    const proxyCookie = request.cookies.get(PROXY_SESSION_COOKIE)?.value;
+    const proxy = proxyCookie
+      ? await getProxyOperationContext(request)
+      : null;
 
-    if (!idToken) {
+    if (proxyCookie && !proxy) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (proxy && proxy.targetRole !== "performer") {
       return NextResponse.json(
-        { error: "LINEの本人確認情報がありません。再ログインしてください。" },
-        { status: 401 }
+        { error: "演奏者アカウントでのみ操作できます" },
+        { status: 403 }
       );
     }
 
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
+    if (proxy && !isSameOriginRequest(request)) {
       return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
+        { error: "不正なリクエストです" },
+        { status: 403 }
       );
     }
 
-    const lineUserId = verified.userId;
+    let userId: string;
+
+    if (proxy) {
+      userId = proxy.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken =
+        authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: normalUser, error: normalUserError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (normalUserError || !normalUser) {
+        return NextResponse.json(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = normalUser.id;
+    }
+
     const { id: matchId } = await context.params;
 
     if (!UUID_PATTERN.test(matchId)) {
@@ -53,7 +102,7 @@ export async function POST(
     const { data: user, error: userError } = await supabase
       .from("users")
       .select("id, account_status, line_user_id, display_name")
-      .eq("line_user_id", lineUserId)
+      .eq("id", userId)
       .eq("account_status", "active")
       .single();
 
@@ -267,8 +316,35 @@ export async function POST(
       );
     }
 
+    if (proxy) {
+      const audit = await logProxyOperation(
+        proxy,
+        request,
+        "performer_match_cancelled",
+        {
+          matchId,
+          bandId: match.band_id,
+          refundAmount: result.refundAmount ?? 0,
+          refundPendingAmount: result.refundPendingAmount ?? 0,
+        }
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          {
+            error:
+              "キャンセルは完了しましたが、操作記録の保存に失敗しました。管理者に確認してください。",
+          },
+          { status: 500 }
+        );
+      }
+    }
+
     // Cancellation and Outbox insertion have already committed atomically in the RPC.
-    const notificationDelivery = await drainLineNotificationOutbox(supabase, 20);
+    const notificationDelivery = await drainLineNotificationOutbox(
+      supabase,
+      20
+    );
     const notificationSent = notificationDelivery.sent > 0;
 
     return NextResponse.json({

@@ -1,13 +1,18 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import Holidays from "date-holidays";
 import { areaMatches } from "@/lib/area-matching";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const PAGE_SIZE_MAX = 10;
 const FETCH_BATCH_SIZE = 1000;
@@ -113,15 +118,13 @@ function matchesTimeRange(
 }
 
 /**
- * LINEログイン中の演奏者の活動エリアを取得します。
- * areas に有効な値があれば areas を優先し、
- * 空の場合のみ従来の area を使用します。
+ * DBユーザーIDから演奏者アカウントかどうかを確認します。
  */
-async function isPerformerUser(lineUserId: string): Promise<boolean> {
+async function isPerformerUser(userId: string): Promise<boolean> {
   const { data: user, error } = await supabase
     .from("users")
     .select("user_type")
-    .eq("line_user_id", lineUserId)
+    .eq("id", userId)
     .eq("account_status", "active")
     .maybeSingle();
 
@@ -132,11 +135,16 @@ async function isPerformerUser(lineUserId: string): Promise<boolean> {
   return user?.user_type === "performer";
 }
 
-async function getPerformerAreas(lineUserId: string): Promise<string[]> {
+/**
+ * DBユーザーIDから演奏者の活動エリアを取得します。
+ * areas に有効な値があれば areas を優先し、
+ * 空の場合のみ従来の area を使用します。
+ */
+async function getPerformerAreas(userId: string): Promise<string[]> {
   const { data: user, error: userError } = await supabase
     .from("users")
     .select("id")
-    .eq("line_user_id", lineUserId)
+    .eq("id", userId)
     .eq("account_status", "active")
     .maybeSingle();
 
@@ -167,12 +175,10 @@ async function getPerformerAreas(lineUserId: string): Promise<string[]> {
         .map((value) => value.trim())
     : [];
 
-  // areas に有効な値があれば、新形式の areas だけを使用
   if (savedAreas.length > 0) {
     return Array.from(new Set(savedAreas));
   }
 
-  // areas が空の場合のみ、旧形式の area を使用
   return typeof performer.area === "string" && performer.area.trim()
     ? [performer.area.trim()]
     : [];
@@ -181,6 +187,25 @@ async function getPerformerAreas(lineUserId: string): Promise<string[]> {
 // 演奏依頼一覧取得
 export async function GET(request: NextRequest) {
   try {
+    // 代理セッションを確認。Cookieがあるのに無効な場合は通常認証へフォールバックしない。
+    const hasProxyCookie = Boolean(
+      request.cookies.get(PROXY_SESSION_COOKIE)?.value
+    );
+    const proxy = hasProxyCookie
+      ? await getProxyOperationContext(request)
+      : null;
+
+    if (hasProxyCookie && !proxy) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (proxy && proxy.targetRole !== "performer") {
+      return NextResponse.json(
+        { error: "この操作は演奏者アカウントの代理操作では利用できません" },
+        { status: 403 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const today = getJapanToday();
 
@@ -285,37 +310,51 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // IDトークンが送信された場合は本人確認し、活動エリアを自動適用します。
-    // 未ログインの案件検索は引き続き許可します。
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    // 代理操作では対象ユーザーIDを使用し、管理者のLINE IDは使用しません。
+    // 通常ログインでは従来どおりLINE IDトークンで本人確認します。
+    let userId: string | null = proxy?.targetUserId ?? null;
 
-    let lineUserId: string | null = null;
+    if (!proxy) {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
 
-    if (idToken) {
-      const verified = await verifyLineIdToken(idToken);
+      if (idToken) {
+        const verified = await verifyLineIdToken(idToken);
 
-      if (!verified) {
-        return NextResponse.json(
-          {
-            error: "LINEの本人確認に失敗しました。再ログインしてください。",
-          },
-          { status: 401 }
-        );
+        if (!verified) {
+          return NextResponse.json(
+            {
+              error: "LINEの本人確認に失敗しました。再ログインしてください。",
+            },
+            { status: 401 }
+          );
+        }
+
+        const { data: user, error: userError } = await supabase
+          .from("users")
+          .select("id")
+          .eq("line_user_id", verified.userId)
+          .eq("account_status", "active")
+          .maybeSingle();
+
+        if (userError) {
+          throw new Error(`ユーザー取得エラー: ${userError.message}`);
+        }
+
+        userId = user?.id ?? null;
       }
-
-      lineUserId = verified.userId;
     }
 
-    const canViewPerformerDetails = lineUserId
-      ? await isPerformerUser(lineUserId)
+    const canViewPerformerDetails = userId
+      ? await isPerformerUser(userId)
       : false;
 
-    const performerAreas = canViewPerformerDetails && lineUserId
-      ? await getPerformerAreas(lineUserId)
-      : null;
+    const performerAreas =
+      canViewPerformerDetails && userId
+        ? await getPerformerAreas(userId)
+        : null;
 
     const escapedKeyword = keyword.replace(/[,%()]/g, " ");
     const allMatchingRequests: Record<string, any>[] = [];
@@ -500,7 +539,6 @@ export async function GET(request: NextRequest) {
     );
 
     // 未ログイン利用者には施設プロフィール情報を返さない。
-    // selectedRequests の型を維持したまま施設情報だけを null にする。
     const requests: typeof selectedRequests = selectedRequests.map((item) => {
       const facility = item.facilities;
       const safeFacility = facility && typeof facility === "object"
@@ -520,65 +558,54 @@ export async function GET(request: NextRequest) {
     });
 
     // ログイン中の演奏者の応募状況を取得
-    let requestsWithApplicationStatus: Array<(typeof requests)[number] & { application_status: string | null }> = requests.map((item) => ({
+    let requestsWithApplicationStatus: Array<
+      (typeof requests)[number] & { application_status: string | null }
+    > = requests.map((item) => ({
       ...item,
       application_status: null as string | null,
     }));
 
-    if (canViewPerformerDetails && lineUserId && requests.length > 0) {
-      const { data: user, error: userError } = await supabase
-        .from("users")
+    if (canViewPerformerDetails && userId && requests.length > 0) {
+      const { data: performer, error: performerError } = await supabase
+        .from("performers")
         .select("id")
-        .eq("line_user_id", lineUserId)
-        .eq("account_status", "active")
+        .eq("user_id", userId)
         .maybeSingle();
 
-      if (userError) {
-        throw new Error(`ユーザー取得エラー: ${userError.message}`);
+      if (performerError) {
+        throw new Error(
+          `演奏者プロフィール取得エラー: ${performerError.message}`
+        );
       }
 
-      if (user) {
-        const { data: performer, error: performerError } = await supabase
-          .from("performers")
-          .select("id")
-          .eq("user_id", user.id)
-          .maybeSingle();
+      if (performer) {
+        const requestIds = requests.map((item) => item.id);
 
-        if (performerError) {
+        const { data: applications, error: applicationsError } =
+          await supabase
+            .from("applications")
+            .select("request_id, status")
+            .eq("performer_id", performer.id)
+            .in("request_id", requestIds);
+
+        if (applicationsError) {
           throw new Error(
-            `演奏者プロフィール取得エラー: ${performerError.message}`
+            `応募状況取得エラー: ${applicationsError.message}`
           );
         }
 
-        if (performer) {
-          const requestIds = requests.map((item) => item.id);
+        const applicationStatusByRequestId = new Map(
+          (applications || []).map((application) => [
+            application.request_id,
+            application.status,
+          ])
+        );
 
-          const { data: applications, error: applicationsError } =
-            await supabase
-              .from("applications")
-              .select("request_id, status")
-              .eq("performer_id", performer.id)
-              .in("request_id", requestIds);
-
-          if (applicationsError) {
-            throw new Error(
-              `応募状況取得エラー: ${applicationsError.message}`
-            );
-          }
-
-          const applicationStatusByRequestId = new Map(
-            (applications || []).map((application) => [
-              application.request_id,
-              application.status,
-            ])
-          );
-
-          requestsWithApplicationStatus = requests.map((item) => ({
-            ...item,
-            application_status:
-              applicationStatusByRequestId.get(item.id) ?? null,
-          }));
-        }
+        requestsWithApplicationStatus = requests.map((item) => ({
+          ...item,
+          application_status:
+            applicationStatusByRequestId.get(item.id) ?? null,
+        }));
       }
     }
 
@@ -586,7 +613,8 @@ export async function GET(request: NextRequest) {
       {
         requests: requestsWithApplicationStatus.map((item) => ({
           ...item,
-          request_type: item.request_type === "festival" ? "live" : item.request_type,
+          request_type:
+            item.request_type === "festival" ? "live" : item.request_type,
         })),
         total,
         page,
@@ -608,6 +636,34 @@ export async function GET(request: NextRequest) {
 // 演奏依頼登録
 export async function POST(request: NextRequest) {
   try {
+    // 代理セッションを確認。無効なCookieから通常認証へフォールバックしません。
+    const hasProxyCookie = Boolean(
+      request.cookies.get(PROXY_SESSION_COOKIE)?.value
+    );
+    const proxy = hasProxyCookie
+      ? await getProxyOperationContext(request)
+      : null;
+
+    if (hasProxyCookie && !proxy) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (proxy) {
+      if (proxy.targetRole !== "facility") {
+        return NextResponse.json(
+          { error: "施設アカウントの代理操作でのみ登録できます" },
+          { status: 403 }
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return NextResponse.json(
+          { error: "不正なリクエストです" },
+          { status: 403 }
+        );
+      }
+    }
+
     const body = await request.json();
 
     const {
@@ -774,9 +830,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (requestType === "session" ? applicationDeadline > performanceDate : applicationDeadline >= performanceDate) {
+    if (
+      requestType === "session"
+        ? applicationDeadline > performanceDate
+        : applicationDeadline >= performanceDate
+    ) {
       return NextResponse.json(
-        { error: requestType === "session" ? "セッションの応募期限は開催日当日までに設定してください" : "応募期限は演奏日の前日までに設定してください" },
+        {
+          error:
+            requestType === "session"
+              ? "セッションの応募期限は開催日当日までに設定してください"
+              : "応募期限は演奏日の前日までに設定してください",
+        },
         { status: 400 }
       );
     }
@@ -824,51 +889,96 @@ export async function POST(request: NextRequest) {
       ? [...VALID_TARGET_LEVELS]
       : Array.from(new Set<TargetLevel>(targetLevels));
 
-    if (reward != null && reward !== "" && Number(reward) > 0 && normalizedTargetLevels.includes("beginner") && !["session", "rental"].includes(requestType)) {
+    if (
+      reward != null &&
+      reward !== "" &&
+      Number(reward) > 0 &&
+      normalizedTargetLevels.includes("beginner") &&
+      !["session", "rental"].includes(requestType)
+    ) {
       return NextResponse.json(
-        { error: "謝礼ありの案件では初心者を募集対象にできません。アマチュア・プロから選択してください。" },
+        {
+          error:
+            "謝礼ありの案件では初心者を募集対象にできません。アマチュア・プロから選択してください。",
+        },
         { status: 400 }
       );
     }
 
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    // 代理操作では対象ユーザーIDを使用します。
+    // 通常ログインでは従来どおりLINE IDトークンで本人確認します。
+    let userId: string | null = proxy?.targetUserId ?? null;
 
-    if (!idToken) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (!proxy) {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          {
+            error: "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          {
+            error: "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (userError) {
+        console.error("ユーザー取得エラー:", userError);
+        return NextResponse.json(
+          { error: "ユーザー情報の取得に失敗しました" },
+          { status: 500 }
+        );
+      }
+
+      userId = user?.id ?? null;
     }
 
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
-
-    const lineUserId = verified.userId;
-
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
+    if (!userId) {
       return NextResponse.json(
         { error: "ユーザー情報が見つかりません" },
+        { status: 404 }
+      );
+    }
+
+    // 対象ユーザーが有効な施設アカウントであることを再確認します。
+    const { data: user, error: userError } = await supabase
+      .from("users")
+      .select("id, user_type, coin_balance")
+      .eq("id", userId)
+      .eq("account_status", "active")
+      .maybeSingle();
+
+    if (userError) {
+      console.error("ユーザー取得エラー:", userError);
+      return NextResponse.json(
+        { error: "ユーザー情報の取得に失敗しました" },
+        { status: 500 }
+      );
+    }
+
+    if (!user || user.user_type !== "facility") {
+      return NextResponse.json(
+        { error: "有効な施設アカウントが見つかりません" },
         { status: 404 }
       );
     }
@@ -877,14 +987,53 @@ export async function POST(request: NextRequest) {
       .from("facilities")
       .select("id")
       .eq("user_id", user.id)
-      .single();
+      .maybeSingle();
 
-    if (facilityError || !facility) {
+    if (facilityError) {
       console.error("施設取得エラー:", facilityError);
+      return NextResponse.json(
+        { error: "施設情報の取得に失敗しました" },
+        { status: 500 }
+      );
+    }
+
+    if (!facility) {
       return NextResponse.json(
         { error: "施設プロフィールが見つかりません" },
         { status: 404 }
       );
+    }
+
+    // ライブ（フェスを含む）で謝礼を設定する場合、募集登録時点で
+    // 完了時に発生する報酬手数料1件分の残高を確認します。仮押さえ・引き落としはしません。
+    if (["live", "festival"].includes(requestType) && reward != null && reward !== "" && Number(reward) > 0) {
+      const { data: rates, error: ratesError } = await supabase
+        .from("coin_rate_settings")
+        .select("performance_reward_fee_percent, coin_purchase_yen_per_coin")
+        .eq("id", 1)
+        .maybeSingle();
+
+      if (ratesError || !rates) {
+        console.error("ライブ募集の手数料設定取得に失敗しました", { code: ratesError?.code });
+        return NextResponse.json({ error: "手数料設定を確認できません。時間をおいて再度お試しください。" }, { status: 503 });
+      }
+
+      const balance = Number(user.coin_balance ?? 0);
+      const feePercent = Number(rates.performance_reward_fee_percent);
+      const yenPerCoin = Number(rates.coin_purchase_yen_per_coin);
+      if (!Number.isFinite(balance) || !Number.isFinite(feePercent) || feePercent < 0 || feePercent > 100 || !Number.isFinite(yenPerCoin) || yenPerCoin <= 0) {
+        return NextResponse.json({ error: "コイン残高または手数料設定を確認できません。" }, { status: 409 });
+      }
+
+      const feeYen = Math.ceil((Number(reward) * feePercent) / 100);
+      const requiredCoins = Math.ceil(feeYen / yenPerCoin);
+      if (balance < requiredCoins) {
+        return NextResponse.json({
+          error: `ライブの謝礼に対する手数料として少なくとも ${requiredCoins} コイン必要です。現在の残高は ${Math.max(0, balance)} コインです。コインを補充してから募集してください。`,
+          required_coins: requiredCoins,
+          available_coins: Math.max(0, balance),
+        }, { status: 400 });
+      }
     }
 
     const { data, error } = await supabase
@@ -934,6 +1083,38 @@ export async function POST(request: NextRequest) {
         { error: "演奏依頼の登録に失敗しました" },
         { status: 500, headers: { "Cache-Control": "no-store" } }
       );
+    }
+
+    // 登録成功後に代理操作ログを記録します。
+    // ログ保存に失敗しても、登録済みの募集自体は取り消されません。
+    if (proxy) {
+      const auditResult = await logProxyOperation(
+        proxy,
+        request,
+        "facility_performance_request_created",
+        {
+          requestId: data.id,
+          facilityId: facility.id,
+          requestType: data.request_type,
+        }
+      );
+
+      if (!auditResult.success) {
+        console.error(
+          "代理操作ログ保存失敗: 募集は登録済みです",
+          { requestId: data.id }
+        );
+
+        return NextResponse.json(
+          {
+            success: true,
+            warning:
+              "募集は登録されましたが、代理操作ログの保存に失敗しました。重複登録を避けるため、再登録せず管理者に確認してください。",
+            request: data,
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      }
     }
 
     return NextResponse.json({

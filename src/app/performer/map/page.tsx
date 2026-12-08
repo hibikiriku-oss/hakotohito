@@ -11,7 +11,10 @@ type MapItem = {
   id: string;
   title: string;
   description?: string | null;
-  map_type: "performance" | "lesson";
+  map_type: "performance" | "lesson" | "live_event";
+  request_type?: string | null;
+  event_date?: string | null;
+  venue?: string | null;
   map_address?: string | null;
   area?: string | null;
   performance_date?: string | null;
@@ -39,6 +42,7 @@ type MapSearchResponse = {
   endDate?: string | null;
   performances: MapItem[];
   lessons: MapItem[];
+  liveEvents?: MapItem[];
   total: number;
   error?: string;
 };
@@ -72,6 +76,7 @@ function getInitialSearchValues() {
       endTime: "",
       instruments: [] as string[],
       genres: [] as string[],
+      categories: ["performance", "event", "rental", "lesson", "live"],
     };
   }
 
@@ -89,6 +94,9 @@ function getInitialSearchValues() {
     genres: params.get("genres")
       ? params.get("genres")!.split(",").filter(Boolean)
       : [],
+    categories: params.has("categories")
+      ? (params.get("categories") || "").split(",").filter(Boolean)
+      : ["performance", "event", "rental", "lesson", "live"],
   };
 }
 
@@ -108,6 +116,7 @@ export default function PerformerMapPage() {
   const [endTime, setEndTime] = useState("");
   const [selectedInstruments, setSelectedInstruments] = useState<string[]>([]);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(["performance", "event", "rental", "lesson", "live"]);
   const [filtersInitialized, setFiltersInitialized] = useState(false);
 
   const availableInstrumentOptions = Array.from(
@@ -127,6 +136,7 @@ export default function PerformerMapPage() {
     setEndTime(values.endTime);
     setSelectedInstruments(values.instruments);
     setSelectedGenres(values.genres);
+    setSelectedCategories(values.categories);
     setFiltersInitialized(true);
   }, []);
 
@@ -172,6 +182,9 @@ export default function PerformerMapPage() {
     if (selectedGenres.length > 0) {
       params.set("genres", selectedGenres.join(","));
     }
+    if (selectedCategories.length < 5) {
+      params.set("categories", selectedCategories.join(","));
+    }
 
     const query = params.toString();
 
@@ -187,36 +200,48 @@ export default function PerformerMapPage() {
 
     async function initialize() {
       try {
-        await liff.init({
-          liffId: process.env.NEXT_PUBLIC_LIFF_ID!,
-          withLoginOnExternalBrowser: true,
+        const proxySessionResponse = await fetch("/api/proxy-operation/session", {
+          cache: "no-store",
+          credentials: "same-origin",
         });
-
-        if (cancelled) return;
-
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
+        const proxySession = await proxySessionResponse.json().catch(() => ({}));
+        if (!proxySessionResponse.ok) {
+          throw new Error(proxySession.error || "代理操作状態を確認できませんでした。");
         }
 
-        try {
-          await liff.getProfile();
-        } catch (profileError) {
-          console.error("LINEプロフィール取得エラー:", profileError instanceof Error ? profileError.name : "UnknownError");
+        let authorizationHeaders: Record<string, string> = {};
+        if (proxySession.active) {
+          if (proxySession.role !== "performer") {
+            throw new Error("演奏者アカウントの代理操作でのみ地図検索を利用できます。");
+          }
+        } else {
+          await liff.init({
+            liffId: process.env.NEXT_PUBLIC_LIFF_ID!,
+            withLoginOnExternalBrowser: true,
+          });
 
-          const message =
-            profileError instanceof Error
-              ? profileError.message
-              : String(profileError);
-
-          if (/access token expired|invalid access token/i.test(message)) {
-            setStatus("LINEの認証を更新しています...");
-            liff.logout();
+          if (cancelled) return;
+          if (!liff.isLoggedIn()) {
             liff.login();
             return;
           }
 
-          throw profileError;
+          try {
+            await liff.getProfile();
+          } catch (profileError) {
+            console.error("LINEプロフィール取得エラー:", profileError instanceof Error ? profileError.name : "UnknownError");
+            const message = profileError instanceof Error ? profileError.message : String(profileError);
+            if (/access token expired|invalid access token/i.test(message)) {
+              setStatus("LINEの認証を更新しています...");
+              liff.logout();
+              liff.login();
+              return;
+            }
+            throw profileError;
+          }
+          authorizationHeaders = {
+            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
+          };
         }
 
         if (cancelled || !mapRef.current) return;
@@ -271,6 +296,7 @@ export default function PerformerMapPage() {
           "endTime",
           "instruments",
           "genres",
+          "categories",
         ]) {
           const value = params.get(key);
           if (value) searchParams.set(key, value);
@@ -282,10 +308,9 @@ export default function PerformerMapPage() {
           : "/api/map-search";
 
         const response = await fetch(searchUrl, {
-          headers: {
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-          },
+          headers: authorizationHeaders,
           cache: "no-store",
+          credentials: "same-origin",
         });
 
         const data: MapSearchResponse = await response.json();
@@ -298,10 +323,24 @@ export default function PerformerMapPage() {
 
         if (cancelled) return;
 
-        setTotal((data.performances || []).length);
+        const categoryParams = new URLSearchParams(window.location.search);
+        const selected = categoryParams.has("categories")
+          ? (categoryParams.get("categories") || "").split(",").filter(Boolean)
+          : ["performance", "event", "rental", "lesson", "live"];
+        const allItems: MapItem[] = [
+          ...(data.performances || []),
+          ...(data.lessons || []),
+          ...(data.liveEvents || []),
+        ];
+        const items = allItems.filter((item) => {
+          if (item.map_type === "lesson") return selected.includes("lesson");
+          if (item.map_type === "live_event") return selected.includes("live");
+          if (item.request_type === "rental") return selected.includes("rental");
+          if (["live", "festival", "session", "events", "event"].includes(item.request_type || "")) return selected.includes("event") || selected.includes("live");
+          return selected.includes("performance");
+        });
+        setTotal(items.length);
         setStatus("案件の位置を検索しています...");
-
-        const items: MapItem[] = [...(data.performances || [])];
 
         const geocoder = new geocodingLibrary.Geocoder();
         const infoWindow = new mapsLibrary.InfoWindow();
@@ -317,7 +356,9 @@ export default function PerformerMapPage() {
           const address =
             item.map_type === "performance"
               ? item.map_address || item.area?.trim()
-              : item.area?.trim() ||
+              : item.map_type === "live_event"
+                ? item.area?.trim()
+                : item.area?.trim() ||
                 item.performers?.areas?.find((area) => area?.trim())?.trim() ||
                 item.performers?.area?.trim();
 
@@ -348,23 +389,28 @@ export default function PerformerMapPage() {
             geocodeSuccessCount++;
 
             const isPerformance = item.map_type === "performance";
-
-            const detailPath = isPerformance
-              ? `/performer/requests/${encodeURIComponent(item.id)}`
-              : `/performer/lesson/${encodeURIComponent(item.id)}`;
+            const isLesson = item.map_type === "lesson";
+            const isLiveEvent = item.map_type === "live_event";
+            const detailPath = isLesson
+              ? `/performer/lesson/${encodeURIComponent(item.id)}`
+              : isLiveEvent
+                ? "/performer/live-events?mode=discover"
+                : `/performer/requests/${encodeURIComponent(item.id)}`;
+            const markerColor = isLesson ? "#16a34a" : isLiveEvent || ["live", "festival"].includes(item.request_type || "") ? "#9333ea" : item.request_type === "rental" ? "#d97706" : "#2563eb";
+            const markerLabel = isLesson ? "レ" : isLiveEvent || ["live", "festival"].includes(item.request_type || "") ? "ラ" : item.request_type === "rental" ? "借" : ["session", "events", "event"].includes(item.request_type || "") ? "イ" : "演";
 
             const marker = new (window as any).google.maps.Marker({
               map,
               position: location,
               title: item.title,
               label: {
-                text: isPerformance ? "演" : "レ",
+                text: markerLabel,
                 color: "#ffffff",
                 fontSize: "12px",
               },
               icon: {
                 path: "M 0,-18 C -10,-18 -17,-10 -17,0 C -17,10 0,25 0,25 C 0,25 17,10 17,0 C 17,-10 10,-18 0,-18 Z",
-                fillColor: isPerformance ? "#2563eb" : "#16a34a",
+                fillColor: markerColor,
                 fillOpacity: 1,
                 strokeColor: "#ffffff",
                 strokeWeight: 2,
@@ -375,15 +421,13 @@ export default function PerformerMapPage() {
             marker.addListener("click", () => {
               const title = escapeHtml(item.title || "タイトルなし");
               const locationText = escapeHtml(address);
-              const typeLabel = isPerformance ? "演奏案件" : "レッスン募集";
+              const typeLabel = isLesson ? "レッスン募集" : isLiveEvent ? "ライブ募集" : item.request_type === "rental" ? "レンタル募集" : ["live", "festival"].includes(item.request_type || "") ? "ライブ募集" : ["session", "events", "event"].includes(item.request_type || "") ? "イベント・セッション" : "演奏案件";
 
               const facilityName = item.facilities?.name
                 ? `<p>施設名：${escapeHtml(item.facilities.name)}</p>`
                 : "";
 
-              const dateValue = isPerformance
-                ? item.performance_date
-                : item.lesson_date;
+              const dateValue = isLesson ? item.lesson_date : isLiveEvent ? item.event_date : item.performance_date;
 
               const dateText = dateValue ? escapeHtml(dateValue) : "未指定";
 
@@ -398,7 +442,7 @@ export default function PerformerMapPage() {
               const price =
                 isPerformance && item.reward != null
                   ? `<p>謝礼：${item.reward.toLocaleString("ja-JP")}円</p>`
-                  : !isPerformance && item.lesson_fee != null
+                  : isLesson && item.lesson_fee != null
                     ? `<p>レッスン料金：${item.lesson_fee.toLocaleString("ja-JP")}円</p>`
                     : "";
 
@@ -406,7 +450,7 @@ export default function PerformerMapPage() {
                 ? `<p style="color:#2563eb;font-weight:bold">応募済み${item.application_status ? `（${escapeHtml(item.application_status)}）` : ""}</p>`
                 : "";
 
-              const approximationText = !isPerformance
+              const approximationText = !isPerformance || isLiveEvent
                 ? '<p style="color:#64748b;font-size:12px">※登録エリアをもとにしたおおよその位置です。</p>'
                 : "";
 
@@ -557,9 +601,10 @@ export default function PerformerMapPage() {
           marginBottom: 8,
         }}
       >
-        <span>
-          <strong style={{ color: "#2563eb" }}>●</strong> 演奏案件
-        </span>
+        <span><strong style={{ color: "#2563eb" }}>●</strong> 演奏依頼</span>
+        <span><strong style={{ color: "#9333ea" }}>●</strong> ライブ・イベント</span>
+        <span><strong style={{ color: "#d97706" }}>●</strong> レンタル</span>
+        <span><strong style={{ color: "#16a34a" }}>●</strong> レッスン</span>
       </div>
 
       {/* 地図の案内・表示件数 */}
@@ -611,6 +656,22 @@ export default function PerformerMapPage() {
         <h2 style={{ fontSize: 16, fontWeight: "bold", marginBottom: 10 }}>
           検索条件
         </h2>
+
+        <div style={{ marginBottom: 12 }}>
+          <strong style={{ display: "block", marginBottom: 6 }}>表示する募集（複数選択可）</strong>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {([
+              ["performance", "演奏依頼"], ["event", "イベント・セッション"],
+              ["rental", "レンタル"], ["lesson", "レッスン"], ["live", "ライブ"],
+            ] as const).map(([value, label]) => (
+              <label key={value} style={compactLabelStyle}>
+                <input type="checkbox" checked={selectedCategories.includes(value)}
+                  onChange={() => toggleSelection(value, selectedCategories, setSelectedCategories)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
 
         <div
           style={{
@@ -770,6 +831,7 @@ export default function PerformerMapPage() {
               setEndTime("");
               setSelectedInstruments([]);
               setSelectedGenres([]);
+              setSelectedCategories(["performance", "event", "rental", "lesson", "live"]);
               window.location.assign("/performer/map");
             }}
             style={{

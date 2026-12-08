@@ -1,11 +1,15 @@
-import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
-import { verifyLineIdToken } from "@/lib/line-auth";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+import { NextRequest, NextResponse } from "next/server";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
+import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
+
+const supabase = createLazySupabaseClient(undefined);
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -15,57 +19,82 @@ function privateJson(body: unknown, init?: ResponseInit) {
 
 export async function GET(request: NextRequest) {
   try {
-        const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return privateJson(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    // 代理セッションCookieがあるのに有効なセッションを取得できない場合は拒否する
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return privateJson(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "facility") {
+        return privateJson(
+          { error: "施設アカウントで操作してください" },
+          { status: 403 }
+        );
+      }
 
-    const lineUserId = verified.userId;
-
-    // usersを取得
-    const {
-      data: user,
-      error: userError,
-    } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error(
-        "ユーザー取得エラー:",
-        userError
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "facility_requests_list_view"
       );
 
-      return privateJson(
-        {
-          error:
-            "ユーザー情報が見つかりません",
-        },
-        { status: 404 }
-      );
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作履歴を記録できませんでした" },
+          { status: 500 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
+
+      if (!idToken) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        console.error("ユーザー取得エラー:", userError);
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
     // 施設を取得
@@ -75,19 +104,15 @@ export async function GET(request: NextRequest) {
     } = await supabase
       .from("facilities")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (facilityError || !facility) {
-      console.error(
-        "施設取得エラー:",
-        facilityError
-      );
+      console.error("施設取得エラー:", facilityError);
 
       return privateJson(
         {
-          error:
-            "施設プロフィールが見つかりません",
+          error: "施設プロフィールが見つかりません",
         },
         { status: 404 }
       );
@@ -122,22 +147,22 @@ export async function GET(request: NextRequest) {
       });
 
     if (requestsError) {
-      console.error(
-        "案件取得エラー:",
-        requestsError
-      );
+      console.error("案件取得エラー:", requestsError);
 
       return privateJson(
         {
           error: "案件一覧の取得に失敗しました",
         },
-        { status: 500, headers: { "Cache-Control": "no-store" } }
+        { status: 500 }
       );
     }
 
     const requestList = (requests || []).map((item) => ({
       ...item,
-      request_type: item.request_type === "festival" ? "live" : item.request_type,
+      request_type:
+        item.request_type === "festival"
+          ? "live"
+          : item.request_type,
     }));
 
     /*
@@ -148,10 +173,7 @@ export async function GET(request: NextRequest) {
      * される可能性があるため、
      * matched_at の新しい順で取得する。
      */
-    const requestIds =
-      requestList.map(
-        (item) => item.id
-      );
+    const requestIds = requestList.map((item) => item.id);
 
     let matches: Array<{
       id: string;
@@ -176,24 +198,17 @@ export async function GET(request: NextRequest) {
           matched_at,
           completed_at
         `)
-        .in(
-          "request_id",
-          requestIds
-        )
+        .in("request_id", requestIds)
         .order("matched_at", {
           ascending: false,
         });
 
       if (matchesError) {
-        console.error(
-          "マッチング履歴取得エラー:",
-          matchesError
-        );
+        console.error("マッチング履歴取得エラー:", matchesError);
 
         return privateJson(
           {
-            error:
-              "マッチング情報の取得に失敗しました",
+            error: "マッチング情報の取得に失敗しました",
           },
           { status: 500 }
         );
@@ -208,78 +223,66 @@ export async function GET(request: NextRequest) {
      * 最新の1件がキャンセル済みでも、他に有効なマッチングが
      * 残っていれば案件全体をキャンセル扱いにしない。
      */
-    const matchesByRequestId =
-      new Map<
-        string,
-        (typeof matches)[number][]
-      >();
+    const matchesByRequestId = new Map<
+      string,
+      (typeof matches)[number][]
+    >();
 
     for (const match of matches) {
       const requestMatches =
         matchesByRequestId.get(match.request_id) || [];
+
       requestMatches.push(match);
-      matchesByRequestId.set(
-        match.request_id,
-        requestMatches
-      );
+      matchesByRequestId.set(match.request_id, requestMatches);
     }
 
-    const enrichedRequests =
-      requestList.map(
-        (item) => {
-          const requestMatches =
-            matchesByRequestId.get(item.id) || [];
-          const latestMatch = requestMatches[0];
-          const activeMatches =
-            requestMatches.filter(
-              (match) =>
-                match.status === "active" &&
-                match.performance_status !== "cancelled"
-            );
+    const enrichedRequests = requestList.map((item) => {
+      const requestMatches =
+        matchesByRequestId.get(item.id) || [];
 
-          const allActiveMatchesCompleted =
-            activeMatches.length > 0 &&
-            activeMatches.every(
-              (match) =>
-                match.performance_status === "completed" ||
-                match.completed_at !== null
-            );
+      const latestMatch = requestMatches[0];
 
-          let displayStatus = item.status;
-
-          if (activeMatches.length > 0) {
-            displayStatus = allActiveMatchesCompleted
-              ? "completed"
-              : "matched";
-          }
-
-          return {
-            ...item,
-            display_status: displayStatus,
-            latest_match_status:
-              latestMatch?.status || null,
-            latest_performance_status:
-              latestMatch?.performance_status || null,
-            latest_match_id:
-              latestMatch?.id || null,
-          };
-        }
+      const activeMatches = requestMatches.filter(
+        (match) =>
+          match.status === "active" &&
+          match.performance_status !== "cancelled"
       );
 
+      const allActiveMatchesCompleted =
+        activeMatches.length > 0 &&
+        activeMatches.every(
+          (match) =>
+            match.performance_status === "completed" ||
+            match.completed_at !== null
+        );
+
+      let displayStatus = item.status;
+
+      if (activeMatches.length > 0) {
+        displayStatus = allActiveMatchesCompleted
+          ? "completed"
+          : "matched";
+      }
+
+      return {
+        ...item,
+        display_status: displayStatus,
+        latest_match_status: latestMatch?.status || null,
+        latest_performance_status:
+          latestMatch?.performance_status || null,
+        latest_match_id: latestMatch?.id || null,
+      };
+    });
+
     return privateJson({
-      requests:
-        enrichedRequests,
+      requests: enrichedRequests,
     });
   } catch (error) {
-    console.error(
-      "施設案件APIエラー:",
-      error
-    );
+    console.error("施設案件APIエラー:", error);
 
     return privateJson(
       {
-        error:
-          "サーバーエラー",
+        error: "サーバーエラー",
       },
       { status: 500 }
     );

@@ -46,32 +46,60 @@ export default function PerformerReviewsPage() {
   const [reviewData, setReviewData] = useState<ReviewData | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function loadReviews() {
       try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+        const sessionResponse = await fetch(
+          "/api/proxy-operation/session",
+          { cache: "no-store" }
+        );
 
-        if (!liffId) {
-          throw new Error("NEXT_PUBLIC_LIFF_IDが設定されていません");
+        const sessionData = await sessionResponse.json();
+
+        if (!sessionResponse.ok) {
+          throw new Error(
+            sessionData.error || "代理操作状態を確認できませんでした"
+          );
         }
 
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
+        const isProxyMode = sessionData.active === true;
 
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
+        if (isProxyMode && sessionData.role !== "performer") {
+          throw new Error("演奏者アカウントで操作してください");
         }
 
-        const profile = await liff.getProfile();
+        let authorizationHeaders: HeadersInit = {};
+
+        if (!isProxyMode) {
+          const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+
+          if (!liffId) {
+            throw new Error("NEXT_PUBLIC_LIFF_IDが設定されていません");
+          }
+
+          await liff.init({
+            liffId,
+            withLoginOnExternalBrowser: true,
+          });
+
+          if (!liff.isLoggedIn()) {
+            liff.login();
+            return;
+          }
+
+          const idToken = requireLineIdToken(liff.getIDToken());
+
+          authorizationHeaders = {
+            Authorization: `Bearer ${idToken}`,
+          };
+        }
 
         const profileResponse = await fetch(
           "/api/performers/profile",
           {
-            headers: {
-              Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-            },
+            headers: authorizationHeaders,
+            cache: "no-store",
           }
         );
 
@@ -83,15 +111,15 @@ export default function PerformerReviewsPage() {
           );
         }
 
-const reviewsResponse = await fetch(
-  `/api/performers/${profileData.performer.id}/reviews`,
-  {
-    headers: {
-      Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-    },
-    cache: "no-store",
-  }
-);
+        const reviewsResponse = await fetch(
+          `/api/performers/${encodeURIComponent(
+            profileData.performer.id
+          )}/reviews`,
+          {
+            headers: authorizationHeaders,
+            cache: "no-store",
+          }
+        );
 
         const reviewsData = await reviewsResponse.json();
 
@@ -101,20 +129,31 @@ const reviewsResponse = await fetch(
           );
         }
 
-        setReviewData(reviewsData);
+        if (!cancelled) {
+          setReviewData(reviewsData);
+        }
       } catch (err) {
         console.error("評価画面の取得エラー:", err);
-        setError(
-          err instanceof Error
-            ? err.message
-            : "評価情報の取得に失敗しました"
-        );
+
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "評価情報の取得に失敗しました"
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
     loadReviews();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (

@@ -1,55 +1,87 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 export async function GET(request: NextRequest) {
   try {
-    const authorization = request.headers.get("authorization");
-    const idToken = authorization?.startsWith("Bearer ")
-      ? authorization.slice("Bearer ".length)
-      : "";
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return NextResponse.json(
-        { error: "ログインが必要です。再ログインしてください。" },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return NextResponse.json(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return NextResponse.json(
+          { error: "演奏者アカウントのみ利用できます。" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const idToken = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          { error: "ログインが必要です。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (userError) throw userError;
+
+      if (!user) {
+        return NextResponse.json(
+          { error: "有効なアカウントが見つかりません。" },
+          { status: 403 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .maybeSingle();
-
-    if (userError) throw userError;
-
-    if (!user) {
-      return NextResponse.json(
-        { error: "有効なアカウントが見つかりません。" },
-        { status: 403 }
-      );
-    }
-
+    // ----------------------------------------
+    // 2. 演奏者プロフィールを取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .maybeSingle();
 
     if (performerError) throw performerError;
@@ -63,6 +95,27 @@ export async function GET(request: NextRequest) {
 
     const performerId = performer.id;
 
+    // ----------------------------------------
+    // 3. 代理操作の閲覧監査ログ
+    // ----------------------------------------
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_lesson_history_view"
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録に失敗したため履歴を表示できません。" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 4. レッスン履歴を取得
+    // ----------------------------------------
     const offerColumns = `
       id,
       performer_id,
@@ -147,7 +200,7 @@ export async function GET(request: NextRequest) {
           offer_id: application.lesson_offer_id,
           role: "student",
           title: offer?.title || "レッスン",
-          area: offer?.area || null,          
+          area: offer?.area || null,
           address:
             application.status === "matched"
               ? offer?.address || null

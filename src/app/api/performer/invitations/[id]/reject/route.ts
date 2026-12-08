@@ -1,13 +1,16 @@
-
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,67 +36,101 @@ export async function POST(
       );
     }
 
-    // LINE IDトークンを検証
-    const authorization = request.headers.get("authorization");
-    const idToken =
-      authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!idToken) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineIdToken(idToken);
+    let userId: string;
 
-    if (!verified) {
-      return NextResponse.json(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return NextResponse.json(
+          { error: "演奏者アカウントのみ辞退できます" },
+          { status: 403 }
+        );
+      }
+
+      // 代理操作による更新は同一オリジンからのみ許可
+      if (!isSameOriginRequest(request)) {
+        return NextResponse.json(
+          { error: "不正なリクエストです" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      // LINE IDトークンを検証
+      const authorization = request.headers.get("authorization");
+      const idToken =
+        authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? "";
+
+      if (!idToken) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return NextResponse.json(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      // 通常ユーザーは検証済みLINE IDからDBユーザーを特定
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return NextResponse.json(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const lineUserId = verified.userId;
-
-    // LINEユーザーを取得
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id, line_user_id, display_name, picture_url, user_type")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
-
-      return NextResponse.json(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    // 演奏者情報を取得
+    // ----------------------------------------
+    // 2. 演奏者情報を取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id, user_id, name")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
-      console.error("演奏者取得エラー:", performerError);
-
       return NextResponse.json(
         { error: "演奏者情報が見つかりません" },
         { status: 404 }
       );
     }
 
-    // 辞退対象の直接依頼を取得
+    // ----------------------------------------
+    // 3. 辞退対象の直接依頼を取得
+    // ----------------------------------------
     const { data: application, error: applicationError } =
       await supabase
         .from("applications")
@@ -121,8 +158,6 @@ export async function POST(
         .single();
 
     if (applicationError || !application) {
-      console.error("依頼取得エラー:", applicationError);
-
       return NextResponse.json(
         { error: "辞退できる依頼が見つかりません" },
         { status: 404 }
@@ -149,19 +184,50 @@ export async function POST(
       );
     }
 
-    // 辞退・返金・施設向けOutbox登録をDB関数で実行
+    // ----------------------------------------
+    // 4. 代理操作の監査ログ
+    // ----------------------------------------
+    // DB更新RPCより前に記録する。
+    // 監査ログに失敗した場合は辞退・返金処理を実行しない。
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_direct_invitation_rejected",
+        {
+          invitation_id: application.id,
+          request_id: application.request_id,
+        }
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録に失敗したため辞退処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 5. 辞退・返金・施設向けOutbox登録
+    // ----------------------------------------
+    // p_actor_user_idには通常ユーザーまたは代理対象のユーザーIDを渡す。
+    // 管理者自身のユーザーIDは渡さない。
     const { data: refundResult, error: refundError } =
       await supabase.rpc(
         "reject_direct_invitation_with_notification_outbox",
         {
           p_application_id: application.id,
           p_performer_id: performer.id,
-          p_actor_user_id: user.id,
+          p_actor_user_id: userId,
         }
       );
 
     if (refundError) {
-      console.error("依頼辞退・返金処理エラー:", refundError);
+      console.error(
+        "依頼辞退・返金処理エラー:",
+        refundError.code ?? "UNKNOWN"
+      );
 
       return NextResponse.json(
         { error: "依頼の辞退・返金処理に失敗しました" },
@@ -189,7 +255,10 @@ export async function POST(
     // 返金判定はDB関数の確定結果を使用する
     const wasRefunded = result.was_refunded === true;
 
-    // Outbox登録はDB側で完了済み。ここでは配信のみ実行
+    // ----------------------------------------
+    // 6. Outbox通知を配信
+    // ----------------------------------------
+    // Outbox登録はDB側で完了済み。ここでは配信のみ実行する。
     let notificationSent = false;
 
     try {
@@ -201,7 +270,9 @@ export async function POST(
       // 辞退・返金は確定済み。通知配信失敗で処理全体を失敗扱いにしない
       console.error(
         "依頼辞退通知の配信エラー:",
-        deliveryError
+        deliveryError instanceof Error
+          ? deliveryError.name
+          : "UNKNOWN"
       );
     }
 
@@ -218,7 +289,10 @@ export async function POST(
       notificationSent,
     });
   } catch (error) {
-    console.error("依頼辞退APIエラー:", error);
+    console.error(
+      "依頼辞退APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return NextResponse.json(
       { error: "依頼の辞退中にエラーが発生しました" },

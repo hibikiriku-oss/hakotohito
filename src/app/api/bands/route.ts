@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  headers.set("Vary", "Authorization, Cookie");
   return NextResponse.json(body, { ...init, headers });
 }
 
@@ -58,7 +65,11 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     .maybeSingle();
 
   if (userError) {
-    console.error("ユーザー取得エラー:", userError);
+    console.error(
+      "ユーザー取得エラー:",
+      userError.code ?? "UNKNOWN"
+    );
+
     return {
       error: privateJson(
         { error: "ユーザー情報の取得に失敗しました" },
@@ -83,7 +94,11 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     .maybeSingle();
 
   if (performerError) {
-    console.error("演奏者取得エラー:", performerError);
+    console.error(
+      "演奏者取得エラー:",
+      performerError.code ?? "UNKNOWN"
+    );
+
     return {
       error: privateJson(
         { error: "演奏者プロフィールの取得に失敗しました" },
@@ -113,10 +128,76 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const auth = await getAuthenticatedPerformer(request);
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if ("error" in auth) {
-      return auth.error;
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    let performerId: string;
+
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントでのみ利用できます" },
+          { status: 403 }
+        );
+      }
+
+      const { data: performer, error: performerError } = await supabase
+        .from("performers")
+        .select("id")
+        .eq("user_id", proxyContext.targetUserId)
+        .maybeSingle();
+
+      if (performerError) {
+        console.error(
+          "代理演奏者プロフィール取得エラー:",
+          performerError.code ?? "UNKNOWN"
+        );
+
+        return privateJson(
+          { error: "演奏者プロフィールの取得に失敗しました" },
+          { status: 500 }
+        );
+      }
+
+      if (!performer) {
+        return privateJson(
+          { error: "演奏者プロフィールが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      performerId = performer.id;
+
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "band_list_view",
+        {
+          view:
+            request.nextUrl.searchParams.get("view") === "disbanded"
+              ? "disbanded"
+              : "active",
+        }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    } else {
+      const auth = await getAuthenticatedPerformer(request);
+
+      if ("error" in auth) {
+        return auth.error;
+      }
+
+      performerId = auth.performerId;
     }
 
     // view=disbanded の場合は解散済みバンドを取得する
@@ -128,11 +209,15 @@ export async function GET(request: NextRequest) {
       .select(
         "role, status, joined_at, bands(id, name, description, status, created_at)"
       )
-      .eq("performer_id", auth.performerId)
+      .eq("performer_id", performerId)
       .order("joined_at", { ascending: false });
 
     if (error) {
-      console.error("バンド一覧取得エラー:", error);
+      console.error(
+        "バンド一覧取得エラー:",
+        error.code ?? "UNKNOWN"
+      );
+
       return privateJson(
         { error: "バンド一覧を取得できませんでした" },
         { status: 500 }
@@ -150,14 +235,12 @@ export async function GET(request: NextRequest) {
         }
 
         if (showDisbanded) {
-          // 解散済みバンドかつ、過去に所属していたメンバーだけ表示
           return (
             membership.status === "left" &&
             band.status === "disbanded"
           );
         }
 
-        // 通常の一覧には活動中のバンドだけ表示
         return (
           membership.status === "active" &&
           band.status === "active"
@@ -184,7 +267,11 @@ export async function GET(request: NextRequest) {
       view: showDisbanded ? "disbanded" : "active",
     });
   } catch (error) {
-    console.error("バンド一覧APIエラー:", error);
+    console.error(
+      "バンド一覧APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
+
     return privateJson(
       { error: "サーバーエラーが発生しました" },
       { status: 500 }
@@ -198,6 +285,23 @@ export async function POST(request: NextRequest) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },
         { status: 500 }
+      );
+    }
+
+    // 無効な代理セッションCookieがある場合は通常認証へ移行させない
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
+
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    // バンド作成は従来どおりLINE認証のみ許可する。
+    // 有効な代理操作セッションからは実行させない。
+    if (proxyContext) {
+      return privateJson(
+        { error: "代理操作中はこの操作を利用できません" },
+        { status: 403 }
       );
     }
 
@@ -267,7 +371,11 @@ export async function POST(request: NextRequest) {
     );
 
     if (createError) {
-      console.error("バンド作成エラー:", createError);
+      console.error(
+        "バンド作成エラー:",
+        createError.code ?? "UNKNOWN"
+      );
+
       return privateJson(
         { error: "バンドを作成できませんでした" },
         { status: 500 }
@@ -277,7 +385,8 @@ export async function POST(request: NextRequest) {
     const band = Array.isArray(created) ? created[0] : null;
 
     if (!band?.band_id) {
-      console.error("バンド作成結果が不正です:", created);
+      console.error("バンド作成結果が不正です");
+
       return privateJson(
         { error: "バンド作成結果を確認できませんでした" },
         { status: 500 }
@@ -295,7 +404,11 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
-    console.error("バンド作成APIエラー:", error);
+    console.error(
+      "バンド作成APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
+
     return privateJson(
       { error: "サーバーエラーが発生しました" },
       { status: 500 }

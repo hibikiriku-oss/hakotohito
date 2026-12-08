@@ -1,13 +1,16 @@
-
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 import { normalizeRequiredStringArray } from "@/lib/profile-input";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -20,46 +23,91 @@ function privateJson(body: unknown, init?: ResponseInit) {
 // ========================================
 export async function GET(request: NextRequest) {
   try {
-    const authorization = request.headers.get("authorization");
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const token = match?.[1]?.trim() ?? "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!token) {
-      return privateJson(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineBearerToken(token);
+    let userId: string;
 
-    if (!verified?.userId) {
-      return privateJson(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントで操作してください" },
+          { status: 403 }
+        );
+      }
 
-    const lineUserId = verified.userId;
+      userId = proxyContext.targetUserId;
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("id", userId)
+        .eq("account_status", "active")
+        .maybeSingle();
 
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
+      if (userError) {
+        console.error(
+          "代理対象ユーザー取得エラー:",
+          userError.code ?? "UNKNOWN"
+        );
 
-      return privateJson(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
+        return privateJson(
+          { error: "ユーザー情報を取得できませんでした" },
+          { status: 500 }
+        );
+      }
+
+      if (!user) {
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const match = authorization?.match(/^Bearer\s+(.+)$/i);
+      const token = match?.[1]?.trim() ?? "";
+
+      if (!token) {
+        return privateJson(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineBearerToken(token);
+
+      if (!verified?.userId) {
+        return privateJson(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        console.error(
+          "ユーザー取得エラー:",
+          userError?.code ?? "NOT_FOUND"
+        );
+
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
     const { data: performer, error: performerError } = await supabase
@@ -67,16 +115,34 @@ export async function GET(request: NextRequest) {
       .select(
         "id, user_id, name, instruments, genres, area, areas, bio, status_level"
       )
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
-      console.error("演奏者プロフィール取得エラー:", performerError);
+      console.error(
+        "演奏者プロフィール取得エラー:",
+        performerError?.code ?? "NOT_FOUND"
+      );
 
       return privateJson(
         { error: "演奏者プロフィールが見つかりません" },
         { status: 404 }
       );
+    }
+
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_profile_view"
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため取得を中止しました" },
+          { status: 500 }
+        );
+      }
     }
 
     const areas =
@@ -94,7 +160,10 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("プロフィール取得APIエラー:", error);
+    console.error(
+      "プロフィール取得APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return privateJson(
       { error: "サーバーエラーが発生しました" },
@@ -108,33 +177,123 @@ export async function GET(request: NextRequest) {
 // ========================================
 export async function PATCH(request: NextRequest) {
   try {
-    const authorization = request.headers.get("authorization");
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const token = match?.[1]?.trim() ?? "";
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!token) {
-      return privateJson(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineBearerToken(token);
+    let userId: string;
 
-    if (!verified?.userId) {
-      return privateJson(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントで操作してください" },
+          { status: 403 }
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return privateJson(
+          { error: "不正なリクエストです" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("id", userId)
+        .eq("account_status", "active")
+        .maybeSingle();
+
+      if (userError) {
+        console.error(
+          "代理対象ユーザー取得エラー:",
+          userError.code ?? "UNKNOWN"
+        );
+
+        return privateJson(
+          { error: "ユーザー情報を取得できませんでした" },
+          { status: 500 }
+        );
+      }
+
+      if (!user) {
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+    } else {
+      const authorization = request.headers.get("authorization");
+      const match = authorization?.match(/^Bearer\s+(.+)$/i);
+      const token = match?.[1]?.trim() ?? "";
+
+      if (!token) {
+        return privateJson(
+          { error: "LINEの本人確認情報がありません。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineBearerToken(token);
+
+      if (!verified?.userId) {
+        return privateJson(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        console.error(
+          "ユーザー取得エラー:",
+          userError?.code ?? "NOT_FOUND"
+        );
+
+        return privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const lineUserId = verified.userId;
+    let body: Record<string, unknown>;
 
-    const body = await request.json();
+    try {
+      const parsedBody: unknown = await request.json();
+
+      if (
+        typeof parsedBody !== "object" ||
+        parsedBody === null ||
+        Array.isArray(parsedBody)
+      ) {
+        return privateJson(
+          { error: "入力内容が正しくありません" },
+          { status: 400 }
+        );
+      }
+
+      body = parsedBody as Record<string, unknown>;
+    } catch {
+      return privateJson(
+        { error: "入力内容が正しくありません" },
+        { status: 400 }
+      );
+    }
 
     const name =
       typeof body.name === "string" ? body.name.trim() : "";
@@ -148,7 +307,10 @@ export async function PATCH(request: NextRequest) {
     const areas = rawAreas
       .filter((item): item is string => typeof item === "string")
       .map((item) => item.trim())
-      .filter((item, index, array) => item.length > 0 && array.indexOf(item) === index);
+      .filter(
+        (item, index, array) =>
+          item.length > 0 && array.indexOf(item) === index
+      );
 
     const area = areas[0] ?? "";
 
@@ -183,56 +345,75 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
-
-      return privateJson(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id")
-      .eq("user_id", user.id)
-      .single();
+      .eq("user_id", userId)
+      .maybeSingle();
 
-    if (performerError || !performer) {
-      console.error("演奏者プロフィール取得エラー:", performerError);
+    if (performerError) {
+      console.error(
+        "演奏者プロフィール取得エラー:",
+        performerError.code ?? "UNKNOWN"
+      );
 
+      return privateJson(
+        { error: "演奏者プロフィールの確認に失敗しました" },
+        { status: 500 }
+      );
+    }
+
+    // 通常利用者は従来どおり既存プロフィールの更新のみ
+    if (!proxyContext && !performer) {
       return privateJson(
         { error: "演奏者プロフィールが見つかりません" },
         { status: 404 }
       );
     }
 
-    const { data: updatedPerformer, error: updateError } = await supabase
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        performer
+          ? "performer_profile_update"
+          : "performer_profile_create"
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため更新を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
+    const profileData = {
+      user_id: userId,
+      name,
+      area,
+      areas,
+      instruments,
+      genres,
+      bio,
+      status_level: statusLevel,
+    };
+
+    const query = supabase
       .from("performers")
-      .update({
-        name,
-        area,
-        areas,
-        instruments,
-        genres,
-        bio,
-        status_level: statusLevel,
-      })
-      .eq("id", performer.id)
+      .upsert(profileData, { onConflict: "user_id" })
       .select(
         "id, user_id, name, instruments, genres, area, areas, bio, status_level"
       )
       .single();
 
+    const { data: updatedPerformer, error: updateError } = await query;
+
     if (updateError) {
-      console.error("プロフィール更新エラー:", updateError);
+      console.error(
+        "プロフィール更新エラー:",
+        updateError.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "プロフィールの更新に失敗しました" },
@@ -245,7 +426,10 @@ export async function PATCH(request: NextRequest) {
       performer: updatedPerformer,
     });
   } catch (error) {
-    console.error("プロフィール更新APIエラー:", error);
+    console.error(
+      "プロフィール更新APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return privateJson(
       { error: "サーバーエラーが発生しました" },

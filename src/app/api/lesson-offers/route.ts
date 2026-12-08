@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const VALID_TARGET_LEVELS = ["初心者", "アマ", "プロ"];
 
@@ -416,7 +413,42 @@ const performer = await getCurrentPerformer(verified.userId);
       }
     }
 
-    // 対象ランク・住所の保存と必要残高の確認をDB関数で処理
+    // 募集登録時にも、設定されたレッスン料金に対する成立手数料を
+    // 1件分支払える残高があることを確認します。予約・事前引き落としは行いません。
+    if (lessonFee > 0) {
+      const [{ data: account, error: accountError }, { data: rates, error: ratesError }] = await Promise.all([
+        supabase.from("users").select("coin_balance, account_status").eq("id", performer.user_id).maybeSingle(),
+        supabase.from("coin_rate_settings").select("lesson_match_fee_percent, coin_purchase_yen_per_coin").eq("id", 1).maybeSingle(),
+      ]);
+
+      if (accountError || ratesError || !account || !rates) {
+        console.error("レッスン募集の残高確認に失敗しました", {
+          accountCode: accountError?.code,
+          ratesCode: ratesError?.code,
+        });
+        return NextResponse.json({ error: "コイン残高を確認できません。時間をおいて再度お試しください。" }, { status: 503 });
+      }
+
+      const balance = Number(account.coin_balance ?? 0);
+      const feePercent = Number(rates.lesson_match_fee_percent);
+      const yenPerCoin = Number(rates.coin_purchase_yen_per_coin);
+      if (account.account_status !== "active" || !Number.isFinite(balance) || !Number.isFinite(feePercent) || feePercent < 0 || feePercent > 100 || !Number.isFinite(yenPerCoin) || yenPerCoin <= 0) {
+        return NextResponse.json({ error: "アカウントまたは手数料設定を確認できません。" }, { status: 409 });
+      }
+
+      const feeYen = Math.ceil((lessonFee * feePercent) / 100);
+      const requiredCoins = Math.ceil(feeYen / yenPerCoin);
+      if (balance < requiredCoins) {
+        return NextResponse.json({
+          success: false,
+          error: `レッスン成立手数料として少なくとも ${requiredCoins} コイン必要です。現在の残高は ${Math.max(0, balance)} コインです。コインを補充してから募集してください。`,
+          required_coins: requiredCoins,
+          available_coins: Math.max(0, balance),
+        }, { status: 400 });
+      }
+    }
+
+    // 対象ランク・住所を保存します。コインの予約・事前引き落としは行いません。
     const { data: result, error } = await supabase.rpc(
       "create_lesson_offer_with_levels_and_address",
       {

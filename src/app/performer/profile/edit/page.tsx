@@ -1,7 +1,6 @@
 
 "use client";
 
-
 import { instrumentOptions, genreOptions } from "@/lib/music-options";
 import { requireLineIdToken } from "@/lib/require-line-id-token";
 import { useEffect, useState } from "react";
@@ -32,8 +31,6 @@ const prefectures = [
   "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県",
   "鹿児島県", "沖縄県",
 ];
-
-
 
 const statusLevelOptions: {
   value: Exclude<StatusLevel, "">;
@@ -126,7 +123,8 @@ function splitKnownAndCustom(
 export default function PerformerProfileEditPage() {
   const router = useRouter();
 
-  const [lineUserId, setLineUserId] = useState("");
+  const [isProxyMode, setIsProxyMode] = useState(false);
+
   const [name, setName] = useState("");
   const [areas, setAreas] = useState<AreaInput[]>([
     { prefecture: "愛知県", municipality: "" },
@@ -147,6 +145,16 @@ export default function PerformerProfileEditPage() {
   const [withdrawing, setWithdrawing] = useState(false);
   const [error, setError] = useState("");
   const [withdrawError, setWithdrawError] = useState("");
+
+  const getAuthorizationHeaders = (): HeadersInit => {
+    if (isProxyMode) {
+      return {};
+    }
+
+    return {
+      Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
+    };
+  };
 
   const toggleChoice = (
     value: string,
@@ -172,16 +180,17 @@ export default function PerformerProfileEditPage() {
     );
   };
 
-  const loadProfile = async (userId: string) => {
+  const loadProfile = async () => {
+    const headers = getAuthorizationHeaders();
+
     const response = await fetch("/api/performers/profile", {
-      headers: {
-        Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-      },
+      headers,
+      cache: "no-store",
     });
 
     const data = await response.json();
 
-    if (!response.ok) {
+    if (!response.ok || !data.performer) {
       throw new Error(data.error || "プロフィールを取得できませんでした");
     }
 
@@ -226,11 +235,9 @@ export default function PerformerProfileEditPage() {
 
     try {
       const reviewResponse = await fetch(
-        `/api/performers/${performer.id}/reviews`,
+        `/api/performers/${encodeURIComponent(performer.id)}/reviews`,
         {
-          headers: {
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-          },
+          headers: getAuthorizationHeaders(),
           cache: "no-store",
         }
       );
@@ -248,9 +255,120 @@ export default function PerformerProfileEditPage() {
   };
 
   useEffect(() => {
-    async function initLiff() {
+    let cancelled = false;
+
+    async function initialize() {
       try {
+        // 先に代理操作セッションを確認する。
+        // 代理操作中はLIFFを初期化せず、管理者のLINE情報も使用しない。
+        const sessionResponse = await fetch(
+          "/api/proxy-operation/session",
+          { cache: "no-store" }
+        );
+
+        const sessionData = await sessionResponse.json();
+
+        if (!sessionResponse.ok) {
+          throw new Error(
+            sessionData.error || "代理操作状態を確認できませんでした"
+          );
+        }
+
+        if (sessionData.active === true) {
+          if (sessionData.role !== "performer") {
+            throw new Error("演奏者アカウントで操作してください");
+          }
+
+          if (cancelled) return;
+
+          setIsProxyMode(true);
+
+          // state更新を待たず、代理モード用のCookie認証で取得する。
+          const response = await fetch("/api/performers/profile", {
+            cache: "no-store",
+          });
+
+// プロフィール未登録なら初期値のまま編集画面を表示する。
+// PATCHで初回プロフィールを作成できるため、404はエラーにしない。
+if (response.status === 404) {
+  return;
+}
+
+const data = await response.json();
+
+if (!response.ok || !data.performer) {
+  throw new Error(
+    data.error || "演奏者プロフィールを取得できませんでした"
+  );
+}
+
+          if (cancelled) return;
+
+          const performer = data.performer;
+
+          setName(performer.name || "");
+
+          const storedAreas =
+            Array.isArray(performer.areas) && performer.areas.length > 0
+              ? performer.areas
+              : performer.area
+                ? [performer.area]
+                : [];
+
+          setAreas(
+            storedAreas.length > 0
+              ? storedAreas.map((area: string) => parseArea(area))
+              : [{ prefecture: "愛知県", municipality: "" }]
+          );
+
+          const instrumentData = splitKnownAndCustom(
+            performer.instruments,
+            instrumentOptions
+          );
+          setInstruments(instrumentData.selected);
+          setOtherInstrument(instrumentData.custom);
+
+          const genreData = splitKnownAndCustom(
+            performer.genres,
+            genreOptions
+          );
+          setGenres(genreData.selected);
+          setOtherGenre(genreData.custom);
+
+          setBio(performer.bio || "");
+
+          setStatusLevel(
+            ["beginner", "amateur", "pro"].includes(performer.status_level)
+              ? performer.status_level
+              : ""
+          );
+
+          try {
+            const reviewResponse = await fetch(
+              `/api/performers/${encodeURIComponent(performer.id)}/reviews`,
+              { cache: "no-store" }
+            );
+
+            if (reviewResponse.ok) {
+              const reviewData = await reviewResponse.json();
+
+              if (!cancelled) {
+                setReviewSummary({
+                  average_rating: Number(reviewData.average_rating) || 0,
+                  review_count: Number(reviewData.review_count) || 0,
+                });
+              }
+            }
+          } catch (reviewError) {
+            console.error("評価概要取得エラー:", reviewError);
+          }
+
+          return;
+        }
+
+        // 通常のLINE利用時は従来のLIFF認証を維持する。
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+
         if (!liffId) {
           throw new Error("NEXT_PUBLIC_LIFF_IDが設定されていません");
         }
@@ -260,27 +378,40 @@ export default function PerformerProfileEditPage() {
           withLoginOnExternalBrowser: true,
         });
 
+        if (cancelled) return;
+
         if (!liff.isLoggedIn()) {
           liff.login();
           return;
         }
 
-        const profile = await liff.getProfile();
-        setLineUserId(profile.userId);
-        await loadProfile(profile.userId);
+        await liff.getProfile();
+
+        if (cancelled) return;
+
+        await loadProfile();
       } catch (err) {
         console.error("プロフィール初期化エラー:", err);
-        setError(
-          err instanceof Error
-            ? err.message
-            : "プロフィールの取得に失敗しました"
-        );
+
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "プロフィールの取得に失敗しました"
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
-    initLiff();
+    initialize();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSubmit = async (
@@ -325,11 +456,6 @@ export default function PerformerProfileEditPage() {
       return;
     }
 
-    if (!lineUserId) {
-      alert("LINE情報を取得中です。少し待ってからお試しください。");
-      return;
-    }
-
     try {
       setSaving(true);
       setError("");
@@ -338,7 +464,7 @@ export default function PerformerProfileEditPage() {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
+          ...getAuthorizationHeaders(),
         },
         body: JSON.stringify({
           name: name.trim(),
@@ -372,7 +498,8 @@ export default function PerformerProfileEditPage() {
   };
 
   const handleWithdraw = async () => {
-    if (saving || withdrawing) return;
+    // 代理操作では退会処理を絶対に実行しない。
+    if (isProxyMode || saving || withdrawing) return;
 
     const confirmed = window.confirm(
       "本当に退会しますか？\n\n" +
@@ -448,6 +575,17 @@ export default function PerformerProfileEditPage() {
   return (
     <main className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto px-4 py-6 pb-10">
+        {isProxyMode && (
+          <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-3">
+            <p className="text-sm font-bold text-amber-900">
+              管理者代理操作中
+            </p>
+            <p className="text-xs text-amber-800 mt-1">
+              この操作は対象の演奏者アカウントに反映されます。
+            </p>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => router.push("/performer/home?menu=other")}
@@ -773,39 +911,41 @@ export default function PerformerProfileEditPage() {
           </button>
         </form>
 
-        <section className="mt-10 bg-white border border-red-200 rounded-2xl p-5">
-          <h2 className="font-bold text-red-700">
-            退会手続き
-          </h2>
+        {!isProxyMode && (
+          <section className="mt-10 bg-white border border-red-200 rounded-2xl p-5">
+            <h2 className="font-bold text-red-700">
+              退会手続き
+            </h2>
 
-          <p className="text-sm text-gray-600 leading-6 mt-3">
-            退会すると、このアカウントでのサービス利用ができなくなります。
-            進行中の演奏マッチングはキャンセルされます。
-            完了済みの履歴やコイン取引記録は保持されます。
-          </p>
+            <p className="text-sm text-gray-600 leading-6 mt-3">
+              退会すると、このアカウントでのサービス利用ができなくなります。
+              進行中の演奏マッチングはキャンセルされます。
+              完了済みの履歴やコイン取引記録は保持されます。
+            </p>
 
-          <p className="text-xs text-gray-500 leading-5 mt-2">
-            異議申し立て中の案件や成立済みのレッスンがある場合は、
-            状況確認のため退会できないことがあります。
-          </p>
+            <p className="text-xs text-gray-500 leading-5 mt-2">
+              異議申し立て中の案件や成立済みのレッスンがある場合は、
+              状況確認のため退会できないことがあります。
+            </p>
 
-          {withdrawError && (
-            <div className="mt-4 bg-red-50 border border-red-200 rounded-xl p-3">
-              <p className="text-sm text-red-700">
-                {withdrawError}
-              </p>
-            </div>
-          )}
+            {withdrawError && (
+              <div className="mt-4 bg-red-50 border border-red-200 rounded-xl p-3">
+                <p className="text-sm text-red-700">
+                  {withdrawError}
+                </p>
+              </div>
+            )}
 
-          <button
-            type="button"
-            onClick={handleWithdraw}
-            disabled={saving || withdrawing}
-            className="w-full mt-5 border border-red-300 text-red-700 bg-white rounded-xl p-4 font-bold disabled:opacity-50"
-          >
-            {withdrawing ? "退会処理中..." : "退会する"}
-          </button>
-        </section>
+            <button
+              type="button"
+              onClick={handleWithdraw}
+              disabled={saving || withdrawing}
+              className="w-full mt-5 border border-red-300 text-red-700 bg-white rounded-xl p-4 font-bold disabled:opacity-50"
+            >
+              {withdrawing ? "退会処理中..." : "退会する"}
+            </button>
+          </section>
+        )}
       </div>
     </main>
   );

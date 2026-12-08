@@ -6,6 +6,11 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import liff from "@line/liff";
 
+type ProxyTarget = {
+  display_name: string | null;
+  coin_balance: number;
+};
+
 export default function PerformerLayout({
   children,
 }: {
@@ -16,22 +21,73 @@ export default function PerformerLayout({
 
   const [coinBalance, setCoinBalance] = useState<number | null>(null);
   const [coinLoading, setCoinLoading] = useState(true);
+  const [proxyTarget, setProxyTarget] = useState<ProxyTarget | null>(null);
+  const [proxyError, setProxyError] = useState<string | null>(null);
+  const [stoppingProxy, setStoppingProxy] = useState(false);
 
-  // ホームには既存の残高表示があるため、共通表示は重複させない
+  // ホームには既存の残高表示があるため、通常利用時の共通表示は重複させない
   const isHome = pathname === "/performer/home";
 
   useEffect(() => {
     let cancelled = false;
 
     async function loadCoinBalance() {
-      if (isHome) {
-        setCoinLoading(false);
-        return;
-      }
-
-      setCoinLoading(true);
+      setCoinLoading(!isHome);
+      setProxyError(null);
 
       try {
+        // 必ず代理セッションを先に確認する
+        const proxyResponse = await fetch(
+          "/api/proxy-operation/session",
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+          }
+        );
+
+        const proxyData = await proxyResponse.json();
+
+        if (!proxyResponse.ok) {
+          throw new Error(
+            proxyData.error || "代理操作状態を確認できませんでした"
+          );
+        }
+
+        if (proxyData.active) {
+          if (proxyData.role !== "performer") {
+            if (proxyData.role === "facility") {
+              router.replace("/facility/home");
+              return;
+            }
+            throw new Error("代理セッションの種別を確認できません");
+          }
+
+          if (!cancelled) {
+            setProxyTarget({
+              display_name:
+                proxyData.target?.display_name ?? null,
+              coin_balance: Number(
+                proxyData.target?.coin_balance ?? 0
+              ),
+            });
+            setCoinBalance(
+              Number(proxyData.target?.coin_balance ?? 0)
+            );
+          }
+
+          // 代理操作中は管理者のLINE認証で残高を取得しない
+          return;
+        }
+
+        if (!cancelled) {
+          setProxyTarget(null);
+        }
+
+        if (isHome) {
+          return;
+        }
+
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
 
         if (!liffId) {
@@ -58,11 +114,12 @@ export default function PerformerLayout({
           return;
         }
 
-
         const response = await fetch("/api/coins/balance", {
           headers: {
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-},
+            Authorization: `Bearer ${requireLineIdToken(
+              liff.getIDToken()
+            )}`,
+          },
           cache: "no-store",
         });
 
@@ -82,6 +139,11 @@ export default function PerformerLayout({
 
         if (!cancelled) {
           setCoinBalance(null);
+          setProxyError(
+            error instanceof Error
+              ? error.message
+              : "情報を取得できませんでした"
+          );
         }
       } finally {
         if (!cancelled) {
@@ -90,15 +152,87 @@ export default function PerformerLayout({
       }
     }
 
-    loadCoinBalance();
+    void loadCoinBalance();
 
     return () => {
       cancelled = true;
     };
-  }, [isHome]);
+  }, [isHome, router]);
+
+  async function handleStopProxy() {
+    if (stoppingProxy) {
+      return;
+    }
+
+    setStoppingProxy(true);
+    setProxyError(null);
+
+    try {
+      const response = await fetch("/api/proxy-operation/stop", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "代理操作を終了できませんでした"
+        );
+      }
+
+      router.replace("/admin/coins");
+      router.refresh();
+    } catch (error) {
+      console.error("代理操作終了エラー:", error);
+
+      setProxyError(
+        error instanceof Error
+          ? error.message
+          : "代理操作を終了できませんでした"
+      );
+    } finally {
+      setStoppingProxy(false);
+    }
+  }
 
   return (
     <>
+      {proxyTarget && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-3">
+          <div className="mx-auto flex max-w-md items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-amber-900">
+                代理操作中
+              </p>
+              <p className="truncate text-xs text-amber-800">
+                対象：
+                {proxyTarget.display_name || "演奏者アカウント"}
+              </p>
+              <p className="text-xs text-amber-800">
+                🪙 {proxyTarget.coin_balance.toLocaleString()} コイン
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleStopProxy}
+              disabled={stoppingProxy}
+              className="shrink-0 rounded-lg bg-amber-700 px-3 py-2 text-sm font-bold text-white shadow-sm disabled:opacity-50"
+            >
+              {stoppingProxy ? "終了中..." : "代理操作を終了"}
+            </button>
+          </div>
+
+          {proxyError && (
+            <p className="mx-auto mt-2 max-w-md text-xs text-red-700">
+              {proxyError}
+            </p>
+          )}
+        </div>
+      )}
+
       {!isHome && (
         <div className="bg-gray-50">
           <div className="mx-auto flex max-w-md justify-end px-4 pt-3">
@@ -117,6 +251,12 @@ export default function PerformerLayout({
               コイン
             </button>
           </div>
+        </div>
+      )}
+
+      {proxyError && !proxyTarget && (
+        <div className="mx-auto max-w-md px-4 py-2 text-sm text-red-700">
+          {proxyError}
         </div>
       )}
 

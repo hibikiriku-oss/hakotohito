@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  headers.set("Pragma", "no-cache");
+  headers.set("Vary", "Authorization, Cookie");
   return NextResponse.json(body, { ...init, headers });
 }
 
@@ -24,6 +31,26 @@ type RouteContext = {
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function rejectProxyOperation(request: NextRequest) {
+  if (!request.cookies.has(PROXY_SESSION_COOKIE)) {
+    return null;
+  }
+
+  const proxyContext = await getProxyOperationContext(request);
+
+  if (!proxyContext) {
+    return proxyUnauthorizedResponse();
+  }
+
+  return privateJson(
+    {
+      error:
+        "代理操作中はチャットを利用できません。通常のLINEアカウントでログインしてください。",
+    },
+    { status: 403 }
+  );
+}
 
 async function getAuthenticatedPerformer(
   request: NextRequest
@@ -214,35 +241,54 @@ export async function GET(
   context: RouteContext
 ) {
   try {
+    const proxyRejection = await rejectProxyOperation(request);
+
+    if (proxyRejection) {
+      return proxyRejection;
+    }
+
     if (!supabase) {
       return privateJson({ error: "サーバーの設定に問題があります" }, { status: 500 });
     }
+
     const { bandId } = await context.params;
+
     if (!uuidPattern.test(bandId)) {
       return privateJson({ error: "バンドIDが正しくありません" }, { status: 400 });
     }
+
     const auth = await getAuthenticatedPerformer(request);
-    if ("error" in auth) return auth.error;
+
+    if ("error" in auth) {
+      return auth.error;
+    }
 
     const { data, error } = await supabase.rpc("get_band_chat_messages_atomic", {
       p_band_id: bandId,
       p_sender_performer_id: auth.performerId,
       p_line_user_id: auth.lineUserId,
     });
+
     if (error || !data?.success) {
       const errorCode = data?.errorCode;
+
       if (errorCode === "band_not_active") {
         return privateJson({ error: "このバンドは現在活動していません" }, { status: 409 });
       }
+
       if (["not_active_member", "user_inactive"].includes(errorCode)) {
         return privateJson({ error: "このバンドのメンバーだけがチャットを利用できます" }, { status: 403 });
       }
+
       console.error("バンドチャット取得RPCエラー:", error?.message || errorCode);
+
       return privateJson({ error: "チャット履歴を取得できませんでした" }, { status: 500 });
     }
+
     return privateJson({ band: data.band, messages: data.messages ?? [] });
   } catch (error) {
     console.error("チャット履歴APIエラー:", error);
+
     return privateJson({ error: "サーバーエラーが発生しました" }, { status: 500 });
   }
 }
@@ -252,6 +298,12 @@ export async function POST(
   context: RouteContext
 ) {
   try {
+    const proxyRejection = await rejectProxyOperation(request);
+
+    if (proxyRejection) {
+      return proxyRejection;
+    }
+
     if (!supabase) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },
@@ -335,24 +387,29 @@ export async function POST(
 
     if (insertError || !sendResult?.success) {
       const errorCode = sendResult?.errorCode;
+
       if (errorCode === "band_not_active") {
         return privateJson(
           { error: "このバンドは現在活動していません" },
           { status: 409 }
         );
       }
+
       if (errorCode === "not_active_member" || errorCode === "sender_inactive") {
         return privateJson(
           { error: "このバンドのメンバーだけがチャットを利用できます" },
           { status: 403 }
         );
       }
+
       console.error("チャットメッセージ送信エラー:", insertError?.message || errorCode);
+
       return privateJson(
         { error: "メッセージを送信できませんでした" },
         { status: 500 }
       );
     }
+
     const createdMessage = sendResult.message;
 
     return privateJson(

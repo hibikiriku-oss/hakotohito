@@ -3,10 +3,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineIdToken } from "@/lib/line-auth";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  isSameOriginRequest,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+  type ProxyOperationContext,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  headers.set("Pragma", "no-cache");
+  headers.set("Vary", "Authorization, Cookie");
   return NextResponse.json(body, { ...init, headers });
 }
 
@@ -24,31 +34,13 @@ type RouteContext = {
   }>;
 };
 
-async function getAuthenticatedPerformer(request: NextRequest) {
-  const authorization = request.headers.get("authorization");
-  const match = authorization?.match(/^Bearer\s+(.+)$/i);
-  const idToken = match?.[1]?.trim();
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  if (!idToken) {
-    return {
-      error: privateJson(
-        { error: "LINEの認証情報がありません。再ログインしてください" },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const verified = await verifyLineIdToken(idToken);
-
-  if (!verified) {
-    return {
-      error: privateJson(
-        { error: "LINEの本人確認に失敗しました。再ログインしてください" },
-        { status: 401 }
-      ),
-    };
-  }
-
+async function getAuthenticatedPerformer(
+  request: NextRequest,
+  proxyContext: ProxyOperationContext | null
+) {
   if (!supabase) {
     return {
       error: privateJson(
@@ -58,37 +50,81 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     };
   }
 
-  const { data: user, error: userError } = await supabase
-    .from("users")
-    .select("id")
-    .eq("line_user_id", verified.userId)
-    .eq("account_status", "active")
-    .maybeSingle();
+  let userId: string;
+  let user: { id: string };
 
-  if (userError) {
-    console.error("バンド応募のユーザー取得エラー:", userError);
+  if (proxyContext) {
+    if (proxyContext.targetRole !== "performer") {
+      return {
+        error: privateJson(
+          { error: "演奏者アカウントでのみ利用できます" },
+          { status: 403 }
+        ),
+      };
+    }
 
-    return {
-      error: privateJson(
-        { error: "ユーザー情報を取得できませんでした" },
-        { status: 500 }
-      ),
-    };
-  }
+    userId = proxyContext.targetUserId;
+    user = { id: userId };
+  } else {
+    const authorization = request.headers.get("authorization");
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const idToken = match?.[1]?.trim();
 
-  if (!user) {
-    return {
-      error: privateJson(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      ),
-    };
+    if (!idToken) {
+      return {
+        error: privateJson(
+          { error: "LINEの認証情報がありません。再ログインしてください" },
+          { status: 401 }
+        ),
+      };
+    }
+
+    const verified = await verifyLineIdToken(idToken);
+
+    if (!verified) {
+      return {
+        error: privateJson(
+          { error: "LINEの本人確認に失敗しました。再ログインしてください" },
+          { status: 401 }
+        ),
+      };
+    }
+
+    const { data: normalUser, error: userError } = await supabase
+      .from("users")
+      .select("id")
+      .eq("line_user_id", verified.userId)
+      .eq("account_status", "active")
+      .maybeSingle();
+
+    if (userError) {
+      console.error("バンド応募のユーザー取得エラー:", userError);
+
+      return {
+        error: privateJson(
+          { error: "ユーザー情報を取得できませんでした" },
+          { status: 500 }
+        ),
+      };
+    }
+
+    if (!normalUser) {
+      return {
+        error: privateJson(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        ),
+      };
+    }
+
+    userId = normalUser.id;
+    user = normalUser;
   }
 
   const { data: performer, error: performerError } = await supabase
     .from("performers")
     .select("id, status_level")
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .maybeSingle();
 
   if (performerError) {
@@ -141,10 +177,7 @@ export async function GET(
 
     const { bandId } = await context.params;
 
-    const uuidPattern =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (!uuidPattern.test(bandId)) {
+    if (!UUID_PATTERN.test(bandId)) {
       return privateJson(
         { error: "バンドIDが正しくありません" },
         { status: 400 }
@@ -153,14 +186,21 @@ export async function GET(
 
     const requestId = request.nextUrl.searchParams.get("requestId");
 
-    if (!requestId || !uuidPattern.test(requestId)) {
+    if (!requestId || !UUID_PATTERN.test(requestId)) {
       return privateJson(
         { error: "案件IDが正しくありません" },
         { status: 400 }
       );
     }
 
-    const auth = await getAuthenticatedPerformer(request);
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
+
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    const auth = await getAuthenticatedPerformer(request, proxyContext);
 
     if ("error" in auth) {
       return auth.error;
@@ -215,6 +255,25 @@ export async function GET(
       );
     }
 
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "band_application_status_view",
+        {
+          band_id: bandId,
+          request_id: requestId,
+        }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
     const { data: application, error: applicationError } =
       await supabase
         .from("applications")
@@ -250,6 +309,7 @@ export async function GET(
   }
 }
 
+// バンド応募登録
 export async function POST(
   request: NextRequest,
   context: RouteContext
@@ -264,17 +324,28 @@ export async function POST(
 
     const { bandId } = await context.params;
 
-    const uuidPattern =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (!uuidPattern.test(bandId)) {
+    if (!UUID_PATTERN.test(bandId)) {
       return privateJson(
         { error: "バンドIDが正しくありません" },
         { status: 400 }
       );
     }
 
-    const auth = await getAuthenticatedPerformer(request);
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
+
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    if (proxyContext && !isSameOriginRequest(request)) {
+      return privateJson(
+        { error: "不正なリクエストです" },
+        { status: 403 }
+      );
+    }
+
+    const auth = await getAuthenticatedPerformer(request, proxyContext);
 
     if ("error" in auth) {
       return auth.error;
@@ -306,9 +377,9 @@ export async function POST(
 
     if (
       typeof input.requestId !== "string" ||
-      !uuidPattern.test(input.requestId) ||
+      !UUID_PATTERN.test(input.requestId) ||
       typeof input.operationId !== "string" ||
-      !uuidPattern.test(input.operationId)
+      !UUID_PATTERN.test(input.operationId)
     ) {
       return privateJson(
         { error: "案件IDが正しくありません" },
@@ -339,8 +410,10 @@ export async function POST(
       );
     }
 
-    // バンド応募はアクティブなリーダー本人のみ実行できます。
-    const { data: leaderMembership, error: leaderMembershipError } = await supabase
+    const {
+      data: leaderMembership,
+      error: leaderMembershipError,
+    } = await supabase
       .from("band_members")
       .select("role, status")
       .eq("band_id", bandId)
@@ -348,12 +421,21 @@ export async function POST(
       .eq("role", "leader")
       .eq("status", "active")
       .maybeSingle();
+
     if (leaderMembershipError) {
       console.error("バンド応募リーダー確認エラー:", leaderMembershipError);
-      return privateJson({ error: "バンドの応募権限を確認できませんでした" }, { status: 500 });
+
+      return privateJson(
+        { error: "バンドの応募権限を確認できませんでした" },
+        { status: 500 }
+      );
     }
+
     if (!leaderMembership) {
-      return privateJson({ error: "バンド応募はアクティブなリーダーのみ実行できます" }, { status: 403 });
+      return privateJson(
+        { error: "バンド応募はアクティブなリーダーのみ実行できます" },
+        { status: 403 }
+      );
     }
 
     const { data: activeBand, error: activeBandError } = await supabase
@@ -362,37 +444,98 @@ export async function POST(
       .eq("id", bandId)
       .eq("status", "active")
       .maybeSingle();
+
     if (activeBandError) {
       console.error("バンド応募バンド状態取得エラー:", activeBandError);
-      return privateJson({ error: "バンド情報を確認できませんでした" }, { status: 500 });
-    }
-    if (!activeBand) {
-      return privateJson({ error: "このバンドは現在応募に使用できません" }, { status: 403 });
+
+      return privateJson(
+        { error: "バンド情報を確認できませんでした" },
+        { status: 500 }
+      );
     }
 
-    const { data: performanceRequest, error: performanceRequestError } = await supabase
+    if (!activeBand) {
+      return privateJson(
+        { error: "このバンドは現在応募に使用できません" },
+        { status: 403 }
+      );
+    }
+
+    const {
+      data: performanceRequest,
+      error: performanceRequestError,
+    } = await supabase
       .from("performance_requests")
       .select("id, status, reward, application_deadline")
       .eq("id", input.requestId)
       .maybeSingle();
+
     if (performanceRequestError) {
       console.error("バンド応募案件取得エラー:", performanceRequestError);
-      return privateJson({ error: "案件情報を確認できませんでした" }, { status: 500 });
+
+      return privateJson(
+        { error: "案件情報を確認できませんでした" },
+        { status: 500 }
+      );
     }
+
     if (!performanceRequest || performanceRequest.status !== "open") {
-      return privateJson({ error: "この案件は現在応募できません" }, { status: 409 });
+      return privateJson(
+        { error: "この案件は現在応募できません" },
+        { status: 409 }
+      );
     }
+
     const today = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+      timeZone: "Asia/Tokyo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
     }).format(new Date());
-    if (!performanceRequest.application_deadline || today > String(performanceRequest.application_deadline).slice(0, 10)) {
-      return privateJson({ error: "応募期限を過ぎているため、この案件には応募できません" }, { status: 400 });
+
+    if (
+      !performanceRequest.application_deadline ||
+      today > String(performanceRequest.application_deadline).slice(0, 10)
+    ) {
+      return privateJson(
+        { error: "応募期限を過ぎているため、この案件には応募できません" },
+        { status: 400 }
+      );
     }
+
     if (
       Number(performanceRequest.reward ?? 0) > 0 &&
-      !["amateur", "pro"].includes(String(auth.performer.status_level ?? "").trim().toLowerCase())
+      !["amateur", "pro"].includes(
+        String(auth.performer.status_level ?? "").trim().toLowerCase()
+      )
     ) {
-      return privateJson({ error: "謝礼ありの案件はバンドリーダーがアマチュア・プロの場合のみ応募できます" }, { status: 403 });
+      return privateJson(
+        {
+          error:
+            "謝礼ありの案件はバンドリーダーがアマチュア・プロの場合のみ応募できます",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "band_application_submit",
+        {
+          band_id: bandId,
+          request_id: input.requestId,
+          operation_id: input.operationId,
+        }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
     }
 
     const { data: rpcData, error: rpcError } = await supabase.rpc(

@@ -23,31 +23,31 @@ const menuLinks: Record<AccountRole, MenuLink[]> = {
     {
       icon: "👤",
       title: "演奏者プロフィール",
-      description: "名前・活動エリア・楽器・ジャンルなどを編集",
+      description: "名前・活動エリア・楽器・ジャンルなどを編集できます。",
       href: "/performer/profile/edit",
     },
     {
       icon: "🎸",
       title: "バンド",
-      description: "所属バンドやメンバーを確認・管理",
+      description: "所属バンドやメンバーを確認・管理できます。",
       href: "/performer/bands",
     },
     {
       icon: "⭐",
       title: "お気に入り",
-      description: "お気に入りに登録した募集・施設を確認",
+      description: "お気に入りに登録した募集・施設を確認できます。",
       href: "/performer/favorites",
     },
     {
       icon: "🌟",
       title: "レビュー",
-      description: "受け取った評価・レビューを確認",
+      description: "受け取った評価・レビューを確認できます。",
       href: "/performer/profile/reviews",
     },
     {
       icon: "💬",
       title: "お問い合わせ",
-      description: "質問や不具合を連絡",
+      description: "質問や不具合をご連絡いただけます。",
       href: "/inquiry",
     },
   ],
@@ -55,19 +55,19 @@ const menuLinks: Record<AccountRole, MenuLink[]> = {
     {
       icon: "🏢",
       title: "施設プロフィール",
-      description: "施設名・種類・住所・紹介文などを編集",
+      description: "施設名・種類・住所・紹介文などを編集できます。",
       href: "/facility/profile/edit",
     },
     {
       icon: "🪙",
       title: "コイン履歴",
-      description: "残高とコインの取引履歴を確認",
+      description: "残高とコインの取引履歴を確認できます。",
       href: "/coins/history",
     },
     {
       icon: "💬",
       title: "お問い合わせ",
-      description: "質問や不具合を連絡",
+      description: "質問や不具合をご連絡いただけます。",
       href: "/inquiry",
     },
   ],
@@ -147,12 +147,10 @@ export default function MyPageMenu({ role }: Props) {
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
-        <img
-          src="/mmatch-splash-logo.jpg"
-          alt="Mmatch"
-          className="h-auto w-full max-w-xs object-contain"
-        />
+      <main className="min-h-screen bg-gray-50 px-4 py-8">
+        <div className="mx-auto max-w-md text-center text-sm text-gray-500" role="status" aria-live="polite">
+          アカウントを確認しています...
+        </div>
       </main>
     );
   }

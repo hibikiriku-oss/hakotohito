@@ -1,8 +1,13 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineBearerToken } from "@/lib/line-auth";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -132,10 +137,70 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const auth = await getAuthenticatedPerformer(request);
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if ("error" in auth) {
-      return auth.error;
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
+    }
+
+    let performerId: string;
+
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return NextResponse.json(
+          { error: "演奏者アカウントでのみ利用できます" },
+          { status: 403 }
+        );
+      }
+
+      const { data: performer, error: performerError } = await supabase
+        .from("performers")
+        .select("id")
+        .eq("user_id", proxyContext.targetUserId)
+        .maybeSingle();
+
+      if (performerError) {
+        console.error(
+          "代理演奏者プロフィール取得エラー:",
+          performerError.code ?? "UNKNOWN"
+        );
+
+        return NextResponse.json(
+          { error: "演奏者プロフィールの取得に失敗しました" },
+          { status: 500 }
+        );
+      }
+
+      if (!performer) {
+        return NextResponse.json(
+          { error: "演奏者プロフィールが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      performerId = performer.id;
+
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "band_invitations_view"
+      );
+
+      if (!audit.success) {
+        return NextResponse.json(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    } else {
+      const auth = await getAuthenticatedPerformer(request);
+
+      if ("error" in auth) {
+        return auth.error;
+      }
+
+      performerId = auth.performerId;
     }
 
     const selectFields =
@@ -145,7 +210,7 @@ export async function GET(request: NextRequest) {
       await supabase
         .from("band_invitations")
         .select(selectFields)
-        .eq("invitee_performer_id", auth.performerId)
+        .eq("invitee_performer_id", performerId)
         .eq("status", "pending")
         .order("created_at", { ascending: false })
         .limit(100);
@@ -162,7 +227,7 @@ export async function GET(request: NextRequest) {
     const { data: sentRows, error: sentError } = await supabase
       .from("band_invitations")
       .select(selectFields)
-      .eq("inviter_performer_id", auth.performerId)
+      .eq("inviter_performer_id", performerId)
       .order("created_at", { ascending: false })
       .limit(100);
 
@@ -285,7 +350,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       {
-        performerId: auth.performerId,
+        performerId: performerId,
         invitations: receivedInvitations,
         sentInvitations,
       },
@@ -311,6 +376,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "サーバーの設定に問題があります" },
         { status: 500 }
+      );
+    }
+
+    if (request.cookies.has(PROXY_SESSION_COOKIE)) {
+      return NextResponse.json(
+        { error: "代理操作中はバンド招待を送信できません" },
+        { status: 403 }
       );
     }
 
@@ -601,6 +673,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(
         { error: "サーバーの設定に問題があります" },
         { status: 500 }
+      );
+    }
+
+    if (request.cookies.has(PROXY_SESSION_COOKIE)) {
+      return NextResponse.json(
+        { error: "代理操作中は招待への回答ができません" },
+        { status: 403 }
       );
     }
 

@@ -1,35 +1,31 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
+import {
+  getProxyOperationContextOrThrow,
+  isSameOriginRequest,
+  logProxyOperation,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-// 全レスポンスにキャッシュ禁止ヘッダーを設定
 function jsonResponse(
   body: unknown,
   init: ResponseInit = {}
 ): NextResponse {
   const headers = new Headers(init.headers);
-
   headers.set("Cache-Control", "no-store, max-age=0");
   headers.set("Pragma", "no-cache");
-  headers.set("Vary", "Authorization");
+  headers.set("Vary", "Authorization, Cookie");
 
-  return NextResponse.json(body, {
-    ...init,
-    headers,
-  });
+  return NextResponse.json(body, { ...init, headers });
 }
 
-// 日本時間の今日を YYYY-MM-DD 形式で取得
 function getJapanToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
@@ -45,16 +41,13 @@ function getJapanToday(): string {
   return `${year}-${month}-${day}`;
 }
 
-// LINE IDトークンを取得
 function getBearerToken(request: NextRequest): string | null {
   const authorization = request.headers.get("authorization");
   const match = authorization?.match(/^Bearer\s+(.+)$/i);
   const token = match?.[1]?.trim();
-
   return token || null;
 }
 
-// DB関数のエラーを利用者向けの安全なメッセージに変換
 function getSafeApplicationError(errorMessage: string): {
   message: string;
   status: number;
@@ -150,6 +143,59 @@ function getSafeApplicationError(errorMessage: string): {
   };
 }
 
+async function getNormalUserId(request: NextRequest) {
+  const idToken = getBearerToken(request);
+
+  if (!idToken) {
+    return {
+      userId: null,
+      error: jsonResponse(
+        { error: "LINEの本人確認情報がありません" },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const verified = await verifyLineIdToken(idToken);
+
+  if (!verified) {
+    return {
+      userId: null,
+      error: jsonResponse(
+        { error: "LINEの本人確認に失敗しました" },
+        { status: 401 }
+      ),
+    };
+  }
+
+  const { data: user, error: userError } = await supabase
+    .from("users")
+    .select("id")
+    .eq("line_user_id", verified.userId)
+    .eq("account_status", "active")
+    .single();
+
+  if (userError || !user) {
+    return {
+      userId: null,
+      error: jsonResponse(
+        { error: "ユーザー情報が見つかりません" },
+        { status: 404 }
+      ),
+    };
+  }
+
+  return { userId: user.id, error: null };
+}
+
+async function getPerformer(userId: string) {
+  return supabase
+    .from("performers")
+    .select("id, name, status_level")
+    .eq("user_id", userId)
+    .single();
+}
+
 // =====================================================
 // GET：応募状態取得
 // =====================================================
@@ -172,47 +218,25 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // LINE本人確認
-    const idToken = getBearerToken(request);
+    const proxyContext = await getProxyOperationContextOrThrow(request);
+    let userId: string;
 
-    if (!idToken) {
-      return jsonResponse(
-        { error: "LINEの本人確認情報がありません" },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return jsonResponse(
+          { error: "演奏者アカウントでのみ利用できます" },
+          { status: 403 }
+        );
+      }
+      userId = proxyContext.targetUserId;
+    } else {
+      const auth = await getNormalUserId(request);
+      if (auth.error) return auth.error;
+      userId = auth.userId!;
     }
 
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
-      return jsonResponse(
-        { error: "LINEの本人確認に失敗しました" },
-        { status: 401 }
-      );
-    }
-
-    // LINEユーザー取得
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      return jsonResponse(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    // 演奏者情報取得
     const { data: performer, error: performerError } =
-      await supabase
-        .from("performers")
-        .select("id, status_level")
-        .eq("user_id", user.id)
-        .single();
+      await getPerformer(userId);
 
     if (performerError || !performer) {
       return jsonResponse(
@@ -221,7 +245,22 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 個人名義の応募状態を取得（バンド応募は除外）
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "personal_application_status_view",
+        { request_id: requestId }
+      );
+
+      if (!audit.success) {
+        return jsonResponse(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
     const { data: application, error: applicationError } =
       await supabase
         .from("applications")
@@ -233,7 +272,6 @@ export async function GET(request: NextRequest) {
 
     if (applicationError) {
       console.error("応募状態取得エラー:", applicationError);
-
       return jsonResponse(
         { error: "応募状態の取得に失敗しました" },
         { status: 500 }
@@ -243,16 +281,12 @@ export async function GET(request: NextRequest) {
     return jsonResponse({
       success: true,
       application: application
-        ? {
-            id: application.id,
-            status: application.status,
-          }
+        ? { id: application.id, status: application.status }
         : null,
       performerStatusLevel: performer.status_level ?? null,
     });
   } catch (error) {
     console.error("応募状態取得APIエラー:", error);
-
     return jsonResponse(
       { error: "サーバーエラーが発生しました" },
       { status: 500 }
@@ -266,7 +300,6 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    // JSON解析と入力形式確認
     let body: unknown;
 
     try {
@@ -324,69 +357,100 @@ export async function POST(request: NextRequest) {
     const applicationMessage =
       typeof message === "string" ? message : "";
 
-    // LINE本人確認
-    const idToken = getBearerToken(request);
+    const proxyContext = await getProxyOperationContextOrThrow(request);
+    let userId: string;
 
-    if (!idToken) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return jsonResponse(
+          { error: "演奏者アカウントでのみ利用できます" },
+          { status: 403 }
+        );
+      }
+
+      if (!isSameOriginRequest(request)) {
+        return jsonResponse(
+          { error: "不正なリクエストです" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const idToken = getBearerToken(request);
+
+      if (!idToken) {
+        return jsonResponse(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineIdToken(idToken);
+
+      if (!verified) {
+        return jsonResponse(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        console.error("ユーザー取得エラー:", userError);
+
+        return jsonResponse(
+          { error: "ユーザー情報が見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
-
-    const verified = await verifyLineIdToken(idToken);
-
-    if (!verified) {
-      return jsonResponse(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
-    }
-
-    // LINEユーザー取得
-    const {
-      data: user,
-      error: userError,
-    } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", verified.userId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      console.error("ユーザー取得エラー:", userError);
-
-      return jsonResponse(
-        { error: "ユーザー情報が見つかりません" },
-        { status: 404 }
-      );
-    }
-
-    // 演奏者情報取得
     const {
       data: performer,
       error: performerError,
-    } = await supabase
-      .from("performers")
-      .select("id, name, status_level")
-      .eq("user_id", user.id)
-      .single();
+    } = await getPerformer(userId);
 
     if (performerError || !performer) {
       console.error("演奏者取得エラー:", performerError);
-
       return jsonResponse(
         { error: "演奏者プロフィールが見つかりません" },
         { status: 404 }
       );
     }
 
-    // 削除済み案件を除外して案件取得
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "personal_application_submit",
+        {
+          request_id: requestId,
+          operation_id: operationId,
+        }
+      );
+
+      if (!audit.success) {
+        return jsonResponse(
+          { error: "操作記録を保存できないため、処理を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
     const {
       data: performanceRequest,
       error: requestError,
@@ -401,7 +465,6 @@ export async function POST(request: NextRequest) {
 
     if (requestError) {
       console.error("案件取得エラー:", requestError);
-
       return jsonResponse(
         { error: "案件情報の取得に失敗しました" },
         { status: 500 }
@@ -415,19 +478,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 応募期限確認
-    // 締切日当日は応募可能。
-    // 日本時間で締切日の翌日になった時点で応募不可。
     const today = getJapanToday();
-
     const applicationDeadline = String(
       performanceRequest.application_deadline || ""
     ).slice(0, 10);
 
-    if (
-      !applicationDeadline ||
-      today > applicationDeadline
-    ) {
+    if (!applicationDeadline || today > applicationDeadline) {
       return jsonResponse(
         {
           error:
@@ -437,7 +493,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 募集中の案件か確認
     if (performanceRequest.status !== "open") {
       return jsonResponse(
         { error: "この案件は現在応募できません" },
@@ -445,7 +500,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 謝礼あり案件の応募資格確認
     if (
       Number(performanceRequest.reward ?? 0) > 0 &&
       !["amateur", "pro"].includes(
@@ -458,8 +512,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 募集対象レベルの確認
-    // target_levels が NULL または空配列なら制限なし。
     const targetLevels = performanceRequest.target_levels;
 
     if (
@@ -490,15 +542,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 応募登録をDBで一括実行
-    // operationIdは画面が生成し、通信再送時も同じ値を使う。
-    // DB側でも案件行をロックして deleted_at を再確認する。
     const {
       data: applicationResultData,
       error: applicationResultError,
     } = await supabase.rpc("submit_personal_application_idempotent", {
       p_operation_id: operationId,
-      p_user_id: user.id,
+      p_user_id: userId,
       p_request_id: requestId,
       p_performer_id: performer.id,
       p_message: applicationMessage,
@@ -509,7 +558,6 @@ export async function POST(request: NextRequest) {
         "応募一括処理RPCエラー:",
         applicationResultError
       );
-
       return jsonResponse(
         {
           error:
@@ -529,9 +577,7 @@ export async function POST(request: NextRequest) {
           ? applicationResult.error_message
           : "";
 
-      // 詳細なDBエラーはサーバーログだけに記録する
       console.error("応募一括処理が失敗しました");
-
       const safeError =
         getSafeApplicationError(internalErrorMessage);
 
@@ -541,7 +587,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 登録された応募情報を取得
     const {
       data: savedApplication,
       error: savedApplicationError,
@@ -561,8 +606,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 応募データの取得に失敗しても、
-    // DB側の応募処理はすでに完了している
     const application = savedApplication ?? {
       id: applicationResult.application_id,
       request_id: requestId,
@@ -573,9 +616,6 @@ export async function POST(request: NextRequest) {
       band_id: null,
     };
 
-    // 通知はapplication_attemptsのDBトリガーで
-    // 同一トランザクション内にOutbox登録済み。
-    // ここでは即時配信を試みるだけで、失敗分はOutboxの再試行対象として残す。
     let notificationSent = false;
 
     if (applicationResult.is_replay !== true) {
@@ -591,7 +631,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error("応募APIエラー:", error);
-
     return jsonResponse(
       { error: "サーバーエラーが発生しました" },
       { status: 500 }

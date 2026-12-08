@@ -52,7 +52,6 @@ type BandApplicationStatusResponse = {
   } | null;
 };
 
-// 日本時間の今日を YYYY-MM-DD 形式で取得
 function getJapanToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
@@ -68,7 +67,6 @@ function getJapanToday(): string {
   return `${year}-${month}-${day}`;
 }
 
-// YYYY-MM-DD を日本語の日付表示に変換
 function formatJapaneseDate(dateString: string): string {
   const match = dateString.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
 
@@ -92,16 +90,18 @@ export default function PerformerRequestDetailPage() {
     useState<PerformanceRequest | null>(null);
 
   const [lineUserId, setLineUserId] = useState("");
+  const [proxyMode, setProxyMode] = useState(false);
+  const [proxyStopping, setProxyStopping] = useState(false);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [applicationFeeCoins, setApplicationFeeCoins] = useState(10);
   const [error, setError] = useState("");
 
-  // 個人応募状態
   const [personalApplicationStatus, setPersonalApplicationStatus] =
     useState<string | null>(null);
-  const [performerStatusLevel, setPerformerStatusLevel] = useState<string | null>(null);
+  const [performerStatusLevel, setPerformerStatusLevel] =
+    useState<string | null>(null);
 
   const [applicationStatusLoading, setApplicationStatusLoading] =
     useState(true);
@@ -124,7 +124,6 @@ export default function PerformerRequestDetailPage() {
   const [bandLoadError, setBandLoadError] =
     useState("");
 
-  // バンド応募状態
   const [bandApplicationStatus, setBandApplicationStatus] =
     useState<string | null>(null);
 
@@ -151,6 +150,44 @@ export default function PerformerRequestDetailPage() {
 
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteLoading, setFavoriteLoading] = useState(false);
+
+  // 代理操作を終了
+  const handleStopProxy = async () => {
+    if (!proxyMode || proxyStopping) return;
+
+    const confirmed = window.confirm(
+      "演奏者アカウントの代理操作を終了しますか？"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setProxyStopping(true);
+
+      const response = await fetch("/api/proxy-operation/stop", {
+        method: "POST",
+        cache: "no-store",
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "代理操作を終了できませんでした"
+        );
+      }
+
+      router.replace("/admin");
+    } catch (error) {
+      console.error("代理操作終了エラー:", error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : "代理操作を終了できませんでした"
+      );
+      setProxyStopping(false);
+    }
+  };
 
   // 応募手数料取得
   useEffect(() => {
@@ -191,50 +228,79 @@ export default function PerformerRequestDetailPage() {
     };
   }, []);
 
-
   // 初期データ取得
   useEffect(() => {
     let cancelled = false;
 
     async function initialize() {
       try {
-        const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+        // 先に代理操作セッションを確認する
+        const proxyResponse = await fetch("/api/proxy-operation/session", {
+          cache: "no-store",
+        });
 
-        if (!liffId) {
+        if (!proxyResponse.ok) {
           throw new Error(
-            "NEXT_PUBLIC_LIFF_IDが設定されていません"
+            "代理操作セッションを確認できませんでした"
           );
         }
 
-        await liff.init({
-          liffId,
-          withLoginOnExternalBrowser: true,
-        });
+        const proxyData = await proxyResponse.json();
 
-        if (!liff.isLoggedIn()) {
-          liff.login();
-          return;
+        let authHeaders: Record<string, string> = {};
+
+        if (proxyData.active === true) {
+          if (proxyData.role !== "performer") {
+            throw new Error(
+              "演奏者アカウントの代理操作セッションではありません"
+            );
+          }
+
+          if (cancelled) return;
+
+          setProxyMode(true);
+        } else {
+          // 通常利用は従来どおりLINE認証する
+          const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
+
+          if (!liffId) {
+            throw new Error(
+              "NEXT_PUBLIC_LIFF_IDが設定されていません"
+            );
+          }
+
+          await liff.init({
+            liffId,
+            withLoginOnExternalBrowser: true,
+          });
+
+          if (!liff.isLoggedIn()) {
+            liff.login();
+            return;
+          }
+
+          const profile = await liff.getProfile();
+
+          if (cancelled) return;
+
+          setLineUserId(profile.userId);
+
+          const idToken = liff.getIDToken();
+
+          if (!idToken) {
+            throw new Error(
+              "LINEの認証情報を取得できません。再ログインしてください。"
+            );
+          }
+
+          authHeaders = {
+            Authorization: `Bearer ${requireLineIdToken(idToken)}`,
+          };
         }
-
-        const profile = await liff.getProfile();
 
         if (cancelled) return;
 
-        setLineUserId(profile.userId);
-
-        const idToken = liff.getIDToken();
-
-        if (!idToken) {
-          throw new Error(
-            "LINEの認証情報を取得できません。再ログインしてください。"
-          );
-        }
-
-        const authHeaders = {
-          Authorization: `Bearer ${requireLineIdToken(idToken)}`,
-        };
-
-        // バンド一覧は案件情報と並行して取得する
+        // バンド一覧
         const bandsTask = (async () => {
           if (!cancelled) {
             setBandsLoading(true);
@@ -297,7 +363,7 @@ export default function PerformerRequestDetailPage() {
           }
         })();
 
-        // 案件情報と個人応募状態は並行して取得する
+        // 個人応募状態
         const applicationTask = (async () => {
           try {
             const response = await fetch(
@@ -343,6 +409,7 @@ export default function PerformerRequestDetailPage() {
           }
         })();
 
+        // 案件情報
         const response = await fetch(
           `/api/performance-requests/${requestId}`,
           {
@@ -362,13 +429,11 @@ export default function PerformerRequestDetailPage() {
         if (cancelled) return;
 
         setRequest(data.request);
-
-        // 案件情報が取得できた時点で初期表示を開始する
         setLoading(false);
 
         const facility = data.request.facilities as Facility | null;
 
-        // 施設レビューとお気に入りは表示後に並行取得する
+        // 施設レビューとお気に入り
         if (facility?.id) {
           setFacilityReviewsLoading(true);
 
@@ -407,7 +472,6 @@ export default function PerformerRequestDetailPage() {
           void facilityTask;
         }
 
-        // 補助データの取得完了を画面表示の条件にしない
         void Promise.allSettled([
           bandsTask,
           applicationTask,
@@ -436,7 +500,6 @@ export default function PerformerRequestDetailPage() {
     };
   }, [requestId]);
 
-
   // 選択中のバンドの応募状態を取得
   useEffect(() => {
     let cancelled = false;
@@ -459,18 +522,23 @@ export default function PerformerRequestDetailPage() {
       setBandApplicationStatusError(false);
 
       try {
-        const idToken = liff.getIDToken();
+        const headers: Record<string, string> = {};
 
-        if (!idToken) {
-          throw new Error("LINE認証情報を取得できません");
+        if (!proxyMode) {
+          const idToken = liff.getIDToken();
+
+          if (!idToken) {
+            throw new Error("LINE認証情報を取得できません");
+          }
+
+          headers.Authorization =
+            `Bearer ${requireLineIdToken(idToken)}`;
         }
 
         const response = await fetch(
           `/api/bands/${encodeURIComponent(selectedBandId)}/applications?requestId=${encodeURIComponent(requestId)}`,
           {
-            headers: {
-              Authorization: `Bearer ${requireLineIdToken(idToken)}`,
-            },
+            headers,
             cache: "no-store",
           }
         );
@@ -517,21 +585,23 @@ export default function PerformerRequestDetailPage() {
     leaderBands,
     bandsLoading,
     bandLoadError,
+    proxyMode,
   ]);
 
-  // 期限日当日は応募可能。翌日から期限切れ。
   const isExpired = request
     ? getJapanToday() >
       String(request.application_deadline || "").slice(0, 10)
     : false;
+
   const isPaidRequest = Number(request?.reward ?? 0) > 0;
+
   const isPaidApplicationEligible = ["amateur", "pro"].includes(
     String(performerStatusLevel ?? "").trim().toLowerCase()
   );
 
   // お気に入り切り替え
   const handleFavoriteToggle = async () => {
-    if (!lineUserId) {
+    if (!proxyMode && !lineUserId) {
       alert("LINEユーザー情報を取得できていません");
       return;
     }
@@ -543,13 +613,19 @@ export default function PerformerRequestDetailPage() {
     try {
       setFavoriteLoading(true);
 
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+
+      if (!proxyMode) {
+        headers.Authorization =
+          `Bearer ${requireLineIdToken(liff.getIDToken())}`;
+      }
+
       if (isFavorite) {
         const response = await fetch("/api/favorites", {
           method: "DELETE",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-          },
+          headers,
           body: JSON.stringify({
             targetFacilityId: request.facilities.id,
           }),
@@ -566,10 +642,7 @@ export default function PerformerRequestDetailPage() {
       } else {
         const response = await fetch("/api/favorites", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-          },
+          headers,
           body: JSON.stringify({
             targetFacilityId: request.facilities.id,
           }),
@@ -594,14 +667,12 @@ export default function PerformerRequestDetailPage() {
 
   // 個人名義の応募処理
   const handleApply = async () => {
-    if (!lineUserId) {
+    if (!proxyMode && !lineUserId) {
       alert("LINEユーザー情報を取得できていません");
       return;
     }
 
-    if (!request) {
-      return;
-    }
+    if (!request) return;
 
     if (isPaidRequest && !isPaidApplicationEligible) {
       alert("謝礼ありの案件はアマチュア・プロのみ応募できます。");
@@ -640,9 +711,7 @@ export default function PerformerRequestDetailPage() {
       `この案件に個人名義で応募しますか？\nマッチング成立時に応募手数料${applicationFeeCoins}コインが徴収されます。応募時は残高確認のみ行います。`
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     try {
       setApplying(true);
@@ -652,12 +721,26 @@ export default function PerformerRequestDetailPage() {
 
       personalApplyOperationIdRef.current = operationId;
 
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+
+      if (!proxyMode) {
+        const idToken = liff.getIDToken();
+
+        if (!idToken) {
+          throw new Error(
+            "LINEの認証情報を取得できません。再ログインしてください。"
+          );
+        }
+
+        headers.Authorization =
+          `Bearer ${requireLineIdToken(idToken)}`;
+      }
+
       const response = await fetch("/api/applications", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${requireLineIdToken(liff.getIDToken())}`,
-        },
+        headers,
         body: JSON.stringify({
           requestId,
           message,
@@ -680,10 +763,17 @@ export default function PerformerRequestDetailPage() {
       setPersonalApplicationStatus("pending");
 
       alert("個人名義で応募しました！");
-      router.push("/performer/requests");
+
+      router.push(
+        proxyMode ? "/performer/home" : "/performer/requests"
+      );
     } catch (error) {
       console.error("個人応募エラー:", error);
-      alert("通信エラーが発生しました");
+      alert(
+        error instanceof Error
+          ? error.message
+          : "通信エラーが発生しました"
+      );
     } finally {
       setApplying(false);
     }
@@ -691,14 +781,12 @@ export default function PerformerRequestDetailPage() {
 
   // バンド名義の応募処理
   const handleBandApply = async () => {
-    if (!lineUserId) {
+    if (!proxyMode && !lineUserId) {
       alert("LINEユーザー情報を取得できていません");
       return;
     }
 
-    if (!request) {
-      return;
-    }
+    if (!request) return;
 
     if (isPaidRequest && !isPaidApplicationEligible) {
       alert("謝礼ありの案件はバンドリーダーがアマチュア・プロの場合のみ応募できます。");
@@ -763,9 +851,7 @@ export default function PerformerRequestDetailPage() {
       `バンド「${selectedBand.name || "バンド名未設定"}」でこの案件に応募しますか？\n\nマッチング成立時に応募手数料${applicationFeeCoins}コインが、バンドリーダーであるあなた個人の残高から徴収されます。応募時は残高確認のみ行います。`
     );
 
-    if (!confirmed) {
-      return;
-    }
+    if (!confirmed) return;
 
     try {
       setApplying(true);
@@ -775,23 +861,28 @@ export default function PerformerRequestDetailPage() {
 
       bandApplyOperationIdRef.current = operationId;
 
-      const idToken = liff.getIDToken();
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
 
-      if (!idToken) {
-        alert(
-          "LINEの認証情報を取得できません。LINEアプリを開き直して、再度お試しください。"
-        );
-        return;
+      if (!proxyMode) {
+        const idToken = liff.getIDToken();
+
+        if (!idToken) {
+          alert(
+            "LINEの認証情報を取得できません。LINEアプリを開き直して、再度お試しください。"
+          );
+          return;
+        }
+
+        headers.Authorization = `Bearer ${idToken}`;
       }
 
       const response = await fetch(
         `/api/bands/${encodeURIComponent(selectedBand.id)}/applications`,
         {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-            "Content-Type": "application/json",
-          },
+          headers,
           body: JSON.stringify({
             requestId,
             message,
@@ -833,10 +924,16 @@ export default function PerformerRequestDetailPage() {
         `バンド「${selectedBand.name || "バンド名未設定"}」で応募しました！\n\n消費コイン：${spentCoins}コイン${balanceMessage}${notificationMessage}`
       );
 
-      router.push("/performer/requests");
+      router.push(
+        proxyMode ? "/performer/home" : "/performer/requests"
+      );
     } catch (error) {
       console.error("バンド応募エラー:", error);
-      alert("通信エラーが発生しました。応募履歴を確認してから再度お試しください。");
+      alert(
+        error instanceof Error
+          ? error.message
+          : "通信エラーが発生しました。応募履歴を確認してから再度お試しください。"
+      );
     } finally {
       setApplying(false);
     }
@@ -846,6 +943,22 @@ export default function PerformerRequestDetailPage() {
     return (
       <main className="min-h-screen bg-gray-50">
         <div className="max-w-md mx-auto min-h-screen px-4 py-6">
+          {proxyMode && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <span className="font-bold">
+                演奏者アカウントの代理操作中
+              </span>
+              <button
+                type="button"
+                onClick={handleStopProxy}
+                disabled={proxyStopping}
+                className="shrink-0 rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {proxyStopping ? "終了中..." : "代理操作を終了"}
+              </button>
+            </div>
+          )}
+
           <header className="pt-2">
             <p className="text-sm font-medium text-gray-500">
               演奏マッチング
@@ -870,6 +983,22 @@ export default function PerformerRequestDetailPage() {
     return (
       <main className="min-h-screen bg-gray-50">
         <div className="max-w-md mx-auto min-h-screen px-4 py-6">
+          {proxyMode && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <span className="font-bold">
+                演奏者アカウントの代理操作中
+              </span>
+              <button
+                type="button"
+                onClick={handleStopProxy}
+                disabled={proxyStopping}
+                className="shrink-0 rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {proxyStopping ? "終了中..." : "代理操作を終了"}
+              </button>
+            </div>
+          )}
+
           <header className="pt-2">
             <p className="text-sm font-medium text-gray-500">
               演奏マッチング
@@ -886,10 +1015,12 @@ export default function PerformerRequestDetailPage() {
           </div>
 
           <button
-            onClick={() => router.push("/performer/requests")}
+            onClick={() => router.push(
+              proxyMode ? "/performer/home" : "/performer/requests"
+            )}
             className="w-full mt-5 rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-700 shadow-sm active:bg-gray-50"
           >
-            ← 案件一覧へ戻る
+            ← 戻る
           </button>
         </div>
       </main>
@@ -899,15 +1030,31 @@ export default function PerformerRequestDetailPage() {
   return (
     <main className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto min-h-screen px-4 py-6">
-        {/* 戻る */}
+        {proxyMode && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span className="font-bold">
+              演奏者アカウントの代理操作中
+            </span>
+            <button
+              type="button"
+              onClick={handleStopProxy}
+              disabled={proxyStopping}
+              className="shrink-0 rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {proxyStopping ? "終了中..." : "代理操作を終了"}
+            </button>
+          </div>
+        )}
+
         <button
-          onClick={() => router.push("/performer/requests")}
+          onClick={() => router.push(
+            proxyMode ? "/performer/home" : "/performer/requests"
+          )}
           className="inline-flex items-center text-sm font-medium text-gray-500 active:text-gray-800"
         >
-          ← 案件一覧へ戻る
+          ← 戻る
         </button>
 
-        {/* 案件ヘッダー */}
         <section className="mt-4 rounded-2xl bg-white border border-gray-200 p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -926,7 +1073,6 @@ export default function PerformerRequestDetailPage() {
             )}
           </div>
 
-          {/* 日時・応募期限・場所・報酬 */}
           <div className="mt-5 overflow-hidden rounded-xl border border-gray-100">
             <div className="bg-gray-50 px-4 py-3">
               <p className="text-xs font-medium text-gray-500">
@@ -985,7 +1131,6 @@ export default function PerformerRequestDetailPage() {
           </div>
         </section>
 
-        {/* 施設情報 */}
         {request.facilities && (
           <section className="mt-4 rounded-2xl bg-white border border-gray-200 p-5 shadow-sm">
             <div className="flex items-start justify-between gap-3">
@@ -1031,7 +1176,6 @@ export default function PerformerRequestDetailPage() {
           </section>
         )}
 
-        {/* 演奏条件 */}
         {(request.instruments?.length > 0 ||
           request.genres?.length > 0) && (
           <section className="mt-4 rounded-2xl bg-white border border-gray-200 p-5 shadow-sm">
@@ -1077,7 +1221,6 @@ export default function PerformerRequestDetailPage() {
           </section>
         )}
 
-        {/* 案件内容 */}
         {request.description && (
           <section className="mt-4 rounded-2xl bg-white border border-gray-200 p-5 shadow-sm">
             <h2 className="text-base font-bold text-gray-900">
@@ -1089,7 +1232,6 @@ export default function PerformerRequestDetailPage() {
           </section>
         )}
 
-        {/* 応募フォーム */}
         {request.status === "open" && !isExpired ? (
           <section className="mt-5 rounded-2xl bg-white border border-gray-200 p-5 shadow-sm">
             <div>
@@ -1114,7 +1256,6 @@ export default function PerformerRequestDetailPage() {
               )}
             </div>
 
-            {/* 応募方法の切り替え */}
             <div className="mt-4">
               <p className="text-sm font-bold text-gray-700">
                 応募方法
@@ -1149,7 +1290,6 @@ export default function PerformerRequestDetailPage() {
               </div>
             </div>
 
-            {/* 個人応募状態 */}
             {applicationMode === "individual" && (
               <>
                 {applicationStatusLoading && (
@@ -1197,7 +1337,6 @@ export default function PerformerRequestDetailPage() {
               </>
             )}
 
-            {/* バンド選択・応募状態 */}
             {applicationMode === "band" && (
               <div className="mt-4 rounded-xl border border-purple-100 bg-purple-50 p-4">
                 <label
@@ -1217,7 +1356,7 @@ export default function PerformerRequestDetailPage() {
                       {bandLoadError}
                     </p>
                     <p className="mt-2 text-xs leading-5 text-gray-500">
-                      個人応募は引き続き利用できます。バンド応募を使う場合は、LINEアプリで画面を開き直してください。
+                      個人応募は引き続き利用できます。画面を開き直してください。
                     </p>
                   </div>
                 ) : leaderBands.length === 0 ? (
@@ -1247,7 +1386,6 @@ export default function PerformerRequestDetailPage() {
                   </select>
                 )}
 
-                {/* バンド応募状態 */}
                 {selectedBandId && !bandsLoading && !bandLoadError && (
                   <>
                     {bandApplicationStatusLoading && (
@@ -1377,30 +1515,30 @@ export default function PerformerRequestDetailPage() {
                 : isPaidRequest && !isPaidApplicationEligible
                   ? "謝礼あり案件の応募資格がありません"
                   : applicationMode === "band"
-                  ? bandsLoading
-                    ? "バンド一覧を確認中..."
-                    : bandLoadError
-                      ? "バンド一覧を取得できません"
-                      : !selectedBandId
-                        ? "バンドを選択してください"
-                        : bandApplicationStatusLoading
-                          ? "応募状態を確認中..."
-                          : bandApplicationStatusError
-                            ? "応募状態を確認できません"
-                            : bandApplicationStatus === "pending"
-                              ? "応募済み（審査中）"
-                              : bandApplicationStatus === "accepted"
-                                ? "採用済み"
-                                : "🎸 選択したバンドで応募する"
-                  : applicationStatusLoading
-                    ? "応募状態を確認中..."
-                    : applicationStatusError
-                      ? "応募状態を確認できません"
-                      : personalApplicationStatus === "pending"
-                        ? "応募済み（審査中）"
-                        : personalApplicationStatus === "accepted"
-                          ? "採用済み"
-                          : "この案件に応募する"}
+                    ? bandsLoading
+                      ? "バンド一覧を確認中..."
+                      : bandLoadError
+                        ? "バンド一覧を取得できません"
+                        : !selectedBandId
+                          ? "バンドを選択してください"
+                          : bandApplicationStatusLoading
+                            ? "応募状態を確認中..."
+                            : bandApplicationStatusError
+                              ? "応募状態を確認できません"
+                              : bandApplicationStatus === "pending"
+                                ? "応募済み（審査中）"
+                                : bandApplicationStatus === "accepted"
+                                  ? "採用済み"
+                                  : "🎸 選択したバンドで応募する"
+                    : applicationStatusLoading
+                      ? "応募状態を確認中..."
+                      : applicationStatusError
+                        ? "応募状態を確認できません"
+                        : personalApplicationStatus === "pending"
+                          ? "応募済み（審査中）"
+                          : personalApplicationStatus === "accepted"
+                            ? "採用済み"
+                            : "この案件に応募する"}
             </button>
 
             <p className="mt-3 text-center text-xs leading-5 text-gray-400">
@@ -1420,12 +1558,13 @@ export default function PerformerRequestDetailPage() {
           </section>
         )}
 
-        {/* 下部ナビゲーション */}
         <button
-          onClick={() => router.push("/performer/requests")}
+          onClick={() => router.push(
+            proxyMode ? "/performer/home" : "/performer/requests"
+          )}
           className="mt-6 w-full rounded-2xl bg-white border border-gray-200 px-5 py-4 text-sm font-semibold text-gray-600 shadow-sm active:bg-gray-50"
         >
-          ← 案件一覧へ戻る
+          ← 戻る
         </button>
 
         <p className="pb-5 pt-6 text-center text-xs text-gray-400">
@@ -1433,7 +1572,6 @@ export default function PerformerRequestDetailPage() {
         </p>
       </div>
 
-      {/* 施設プロフィールモーダル */}
       {showFacilityProfile && request.facilities && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center sm:p-6">
           <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-xl">
@@ -1481,7 +1619,6 @@ export default function PerformerRequestDetailPage() {
                 </div>
               )}
 
-              {/* レビュー */}
               <div className="mt-5">
                 <div className="flex items-end justify-between">
                   <div>
@@ -1550,7 +1687,6 @@ export default function PerformerRequestDetailPage() {
                 )}
               </div>
 
-              {/* お気に入り */}
               <button
                 onClick={handleFavoriteToggle}
                 disabled={favoriteLoading}

@@ -1,22 +1,76 @@
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import {
   verifyLineBearerToken,
   verifyLineIdToken,
 } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 const USER_FIELDS =
   "id, display_name, picture_url, avatar_type, avatar_emoji, user_type, account_status";
 
+const noStoreHeaders = {
+  "Cache-Control": "no-store, no-cache, must-revalidate",
+  Pragma: "no-cache",
+  Vary: "Cookie, Authorization",
+};
+
 // ログイン中の本人の有効なユーザー情報を取得
 export async function GET(request: NextRequest) {
   try {
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+
+    if (hasProxyCookie) {
+      const proxyContext = await getProxyOperationContext(request);
+
+      // 代理Cookieがあるのに有効なセッションを取得できない場合は、
+      // 通常のLINE認証へフォールバックさせない
+      if (!proxyContext) {
+        return proxyUnauthorizedResponse();
+      }
+
+      if (
+        proxyContext.targetRole !== "performer" &&
+        proxyContext.targetRole !== "facility"
+      ) {
+        return NextResponse.json(
+          { error: "代理操作対象のアカウント種別が不正です" },
+          { status: 403, headers: noStoreHeaders }
+        );
+      }
+
+      const target = proxyContext.target;
+
+      if (
+        target.user_type !== proxyContext.targetRole ||
+        target.account_status !== "active"
+      ) {
+        return proxyUnauthorizedResponse();
+      }
+
+      // 代理対象の公開用プロフィール項目だけを返す
+      const publicUser = {
+        display_name: target.display_name,
+        picture_url: target.picture_url,
+        avatar_type: target.avatar_type,
+        avatar_emoji: target.avatar_emoji,
+        user_type: target.user_type,
+        account_status: target.account_status,
+      };
+
+      return NextResponse.json(
+        { user: publicUser },
+        { headers: noStoreHeaders }
+      );
+    }
+
     const authorization = request.headers.get("authorization");
     const bearerToken = authorization?.startsWith("Bearer ")
       ? authorization.slice(7)
@@ -27,7 +81,7 @@ export async function GET(request: NextRequest) {
         { error: "LINEの本人確認情報がありません。再ログインしてください。" },
         {
           status: 401,
-          headers: { "Cache-Control": "no-store" },
+          headers: noStoreHeaders,
         }
       );
     }
@@ -39,7 +93,7 @@ export async function GET(request: NextRequest) {
         { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
         {
           status: 401,
-          headers: { "Cache-Control": "no-store" },
+          headers: noStoreHeaders,
         }
       );
     }
@@ -57,7 +111,7 @@ export async function GET(request: NextRequest) {
         { error: "ユーザー情報の取得に失敗しました" },
         {
           status: 500,
-          headers: { "Cache-Control": "no-store" },
+          headers: noStoreHeaders,
         }
       );
     }
@@ -67,14 +121,14 @@ export async function GET(request: NextRequest) {
         { error: "有効なユーザー情報が見つかりません" },
         {
           status: 404,
-          headers: { "Cache-Control": "no-store" },
+          headers: noStoreHeaders,
         }
       );
     }
 
     return NextResponse.json(
       { user },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: noStoreHeaders }
     );
   } catch (error) {
     console.error("ユーザー情報取得APIエラー:", error);
@@ -83,7 +137,7 @@ export async function GET(request: NextRequest) {
       { error: "サーバーエラーが発生しました" },
       {
         status: 500,
-        headers: { "Cache-Control": "no-store" },
+        headers: noStoreHeaders,
       }
     );
   }
@@ -92,6 +146,11 @@ export async function GET(request: NextRequest) {
 // 新規登録・退会後の再登録
 export async function POST(request: NextRequest) {
   try {
+    // 代理操作中の新規登録・再登録は禁止
+    if (request.cookies.has(PROXY_SESSION_COOKIE)) {
+      return proxyUnauthorizedResponse();
+    }
+
     const body = await request.json();
 
     const { idToken, displayName, pictureUrl, userType } = body;
@@ -103,7 +162,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: "必要な情報がありません" },
-        { status: 400 }
+        { status: 400, headers: noStoreHeaders }
       );
     }
 
@@ -113,7 +172,7 @@ export async function POST(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: "ユーザー種別が不正です" },
-        { status: 400 }
+        { status: 400, headers: noStoreHeaders }
       );
     }
 
@@ -123,7 +182,7 @@ export async function POST(request: NextRequest) {
     if (!verified?.userId) {
       return NextResponse.json(
         { error: "LINEの本人確認に失敗しました。再ログインしてください。" },
-        { status: 401 }
+        { status: 401, headers: noStoreHeaders }
       );
     }
 
@@ -139,14 +198,17 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json(
         { error: "ユーザー情報の確認に失敗しました" },
-        { status: 500 }
+        { status: 500, headers: noStoreHeaders }
       );
     }
 
-    if (existingUser && ["active", "pending_approval"].includes(existingUser.account_status)) {
+    if (
+      existingUser &&
+      ["active", "pending_approval"].includes(existingUser.account_status)
+    ) {
       return NextResponse.json(
         { user: existingUser },
-        { headers: { "Cache-Control": "no-store" } }
+        { headers: noStoreHeaders }
       );
     }
 
@@ -154,8 +216,11 @@ export async function POST(request: NextRequest) {
     // 退会時のLINE連携情報匿名化により、過去レコードとは別に登録できる。
     if (existingUser && existingUser.account_status !== "withdrawn") {
       return NextResponse.json(
-        { error: "このアカウントは現在利用できません。管理者にお問い合わせください。" },
-        { status: 403, headers: { "Cache-Control": "no-store" } }
+        {
+          error:
+            "このアカウントは現在利用できません。管理者にお問い合わせください。",
+        },
+        { status: 403, headers: noStoreHeaders }
       );
     }
 
@@ -191,10 +256,14 @@ export async function POST(request: NextRequest) {
             .eq("line_user_id", verified.userId)
             .maybeSingle();
 
-        if (!racedFetchError && racedUser && ["active", "pending_approval"].includes(racedUser.account_status)) {
+        if (
+          !racedFetchError &&
+          racedUser &&
+          ["active", "pending_approval"].includes(racedUser.account_status)
+        ) {
           return NextResponse.json(
             { user: racedUser },
-            { headers: { "Cache-Control": "no-store" } }
+            { headers: noStoreHeaders }
           );
         }
       }
@@ -203,20 +272,23 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json(
         { error: "ユーザー登録に失敗しました" },
-        { status: 500 }
+        { status: 500, headers: noStoreHeaders }
       );
     }
 
     return NextResponse.json(
       { user: insertedUser },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: noStoreHeaders }
     );
   } catch (error) {
     console.error("ユーザー登録APIエラー:", error);
 
     return NextResponse.json(
       { error: "サーバーエラーが発生しました" },
-      { status: 500 }
+      {
+        status: 500,
+        headers: noStoreHeaders,
+      }
     );
   }
 }

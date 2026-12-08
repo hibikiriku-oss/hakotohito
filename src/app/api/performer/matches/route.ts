@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import {
+  PROXY_SESSION_COOKIE,
+  getProxyOperationContext,
+  logProxyOperation,
+  proxyUnauthorizedResponse,
+} from "@/lib/proxy-operation";
 
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
@@ -8,10 +14,7 @@ function privateJson(body: unknown, init?: ResponseInit) {
   return NextResponse.json(body, { ...init, headers });
 }
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+const supabase = createLazySupabaseClient(undefined);
 
 type BandMembership = {
   band_id: string;
@@ -76,51 +79,80 @@ const MATCH_SELECT = `
 
 export async function GET(request: NextRequest) {
   try {
-    const authorization = request.headers.get("authorization");
-const token = authorization?.startsWith("Bearer ")
-  ? authorization.slice("Bearer ".length)
-  : "";
+    // ----------------------------------------
+    // 1. 通常LINE認証または管理者代理セッション
+    // ----------------------------------------
+    const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
+    const proxyContext = await getProxyOperationContext(request);
 
-    if (!token) {
-      return privateJson(
-        {
-          error: "LINEの本人確認情報がありません。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    // 無効な代理セッションCookieがある場合は通常認証へ流さず拒否
+    if (hasProxyCookie && !proxyContext) {
+      return proxyUnauthorizedResponse();
     }
 
-    const verified = await verifyLineBearerToken(token);
+    let userId: string;
 
-    if (!verified) {
-      return privateJson(
-        {
-          error: "LINEの本人確認に失敗しました。再ログインしてください。",
-        },
-        { status: 401 }
-      );
+    if (proxyContext) {
+      if (proxyContext.targetRole !== "performer") {
+        return privateJson(
+          { error: "演奏者アカウントのみ閲覧できます" },
+          { status: 403 }
+        );
+      }
+
+      userId = proxyContext.targetUserId;
+    } else {
+      const authorization = request.headers.get("authorization");
+      const token = authorization?.startsWith("Bearer ")
+        ? authorization.slice("Bearer ".length)
+        : "";
+
+      if (!token) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認情報がありません。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const verified = await verifyLineBearerToken(token);
+
+      if (!verified) {
+        return privateJson(
+          {
+            error:
+              "LINEの本人確認に失敗しました。再ログインしてください。",
+          },
+          { status: 401 }
+        );
+      }
+
+      const { data: user, error: userError } = await supabase
+        .from("users")
+        .select("id")
+        .eq("line_user_id", verified.userId)
+        .eq("account_status", "active")
+        .single();
+
+      if (userError || !user) {
+        return privateJson(
+          { error: "ユーザーが見つかりません" },
+          { status: 404 }
+        );
+      }
+
+      userId = user.id;
     }
 
-    const lineUserId = verified.userId;
-
-    const { data: user, error: userError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("line_user_id", lineUserId)
-      .eq("account_status", "active")
-      .single();
-
-    if (userError || !user) {
-      return privateJson(
-        { error: "ユーザーが見つかりません" },
-        { status: 404 }
-      );
-    }
-
+    // ----------------------------------------
+    // 2. 演奏者プロフィール取得
+    // ----------------------------------------
     const { data: performer, error: performerError } = await supabase
       .from("performers")
       .select("id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .single();
 
     if (performerError || !performer) {
@@ -130,15 +162,41 @@ const token = authorization?.startsWith("Bearer ")
       );
     }
 
+    // ----------------------------------------
+    // 3. 代理操作の監査ログ
+    // ----------------------------------------
+    if (proxyContext) {
+      const audit = await logProxyOperation(
+        proxyContext,
+        request,
+        "performer_matches_list_view",
+        { performer_id: performer.id }
+      );
+
+      if (!audit.success) {
+        return privateJson(
+          { error: "操作記録に失敗したため閲覧を中止しました" },
+          { status: 500 }
+        );
+      }
+    }
+
+    // ----------------------------------------
+    // 4. バンド所属情報取得
+    // ----------------------------------------
     // 現在の所属だけでなく、過去の所属記録も取得する。
     // 解散済みバンドの履歴閲覧に限って過去の所属を利用する。
-    const { data: memberships, error: membershipsError } = await supabase
-      .from("band_members")
-      .select("band_id, role, status")
-      .eq("performer_id", performer.id);
+    const { data: memberships, error: membershipsError } =
+      await supabase
+        .from("band_members")
+        .select("band_id, role, status")
+        .eq("performer_id", performer.id);
 
     if (membershipsError) {
-      console.error("バンド所属情報の取得エラー:", membershipsError);
+      console.error(
+        "バンド所属情報の取得エラー:",
+        membershipsError.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "バンド所属情報の取得に失敗しました" },
@@ -160,7 +218,10 @@ const token = authorization?.startsWith("Bearer ")
         .in("id", membershipBandIds);
 
       if (bandsError) {
-        console.error("バンド情報の取得エラー:", bandsError);
+        console.error(
+          "バンド情報の取得エラー:",
+          bandsError.code ?? "UNKNOWN"
+        );
 
         return privateJson(
           { error: "バンド情報の取得に失敗しました" },
@@ -192,7 +253,9 @@ const token = authorization?.startsWith("Bearer ")
       ),
     ];
 
-    // 個人マッチングを取得
+    // ----------------------------------------
+    // 5. 個人マッチング取得
+    // ----------------------------------------
     const {
       data: personalMatches,
       error: personalMatchesError,
@@ -203,7 +266,10 @@ const token = authorization?.startsWith("Bearer ")
       .order("matched_at", { ascending: false });
 
     if (personalMatchesError) {
-      console.error("個人マッチングの取得エラー:", personalMatchesError);
+      console.error(
+        "個人マッチングの取得エラー:",
+        personalMatchesError.code ?? "UNKNOWN"
+      );
 
       return privateJson(
         { error: "マッチング情報の取得に失敗しました" },
@@ -211,7 +277,9 @@ const token = authorization?.startsWith("Bearer ")
       );
     }
 
-    // 許可されたバンドのマッチングを取得
+    // ----------------------------------------
+    // 6. 許可されたバンドのマッチング取得
+    // ----------------------------------------
     let bandMatches: MatchRow[] = [];
 
     if (allowedBandIds.length > 0) {
@@ -222,7 +290,10 @@ const token = authorization?.startsWith("Bearer ")
         .order("matched_at", { ascending: false });
 
       if (bandMatchesError) {
-        console.error("バンドマッチングの取得エラー:", bandMatchesError);
+        console.error(
+          "バンドマッチングの取得エラー:",
+          bandMatchesError.code ?? "UNKNOWN"
+        );
 
         return privateJson(
           { error: "バンドのマッチング情報の取得に失敗しました" },
@@ -233,7 +304,9 @@ const token = authorization?.startsWith("Bearer ")
       bandMatches = (data ?? []) as MatchRow[];
     }
 
-    // 個人・バンドの結果を統合し、重複を除外
+    // ----------------------------------------
+    // 7. 個人・バンドの結果を統合
+    // ----------------------------------------
     const uniqueMatches = new Map<string, MatchRow>();
 
     for (const match of (personalMatches ?? []) as MatchRow[]) {
@@ -267,6 +340,9 @@ const token = authorization?.startsWith("Bearer ")
       }
     }
 
+    // ----------------------------------------
+    // 8. 表示用データ整形
+    // ----------------------------------------
     const matches = Array.from(uniqueMatches.values())
       .sort(
         (a, b) =>
@@ -279,7 +355,6 @@ const token = authorization?.startsWith("Bearer ")
           : null;
 
         const performanceRequest = match.performance_requests;
-
         const facility = performanceRequest?.facilities;
 
         return {
@@ -316,7 +391,10 @@ const token = authorization?.startsWith("Bearer ")
 
     return privateJson({ matches });
   } catch (error) {
-    console.error("マッチング一覧APIエラー:", error);
+    console.error(
+      "マッチング一覧APIエラー:",
+      error instanceof Error ? error.name : "UNKNOWN"
+    );
 
     return privateJson(
       { error: "マッチング情報の取得に失敗しました" },
