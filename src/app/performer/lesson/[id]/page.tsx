@@ -147,6 +147,7 @@ export default function LessonDetailPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [applications, setApplications] = useState<LessonApplication[]>([]);
@@ -154,30 +155,30 @@ export default function LessonDetailPage() {
   const [applicationsError, setApplicationsError] = useState("");
 
   const loadApplications = useCallback(
-async (lessonOfferId: string) => {
-  if (!lessonOfferId) return;
+    async (lessonOfferId: string) => {
+      if (!lessonOfferId) return;
 
       setApplicationsLoading(true);
       setApplicationsError("");
 
       try {
-const idToken = liff.getIDToken();
+        const idToken = liff.getIDToken();
 
-if (!idToken) {
-  throw new Error(
-    "LINEの本人確認情報を取得できません。再ログインしてください。"
-  );
-}
+        if (!idToken) {
+          throw new Error(
+            "LINEの本人確認情報を取得できません。再ログインしてください。"
+          );
+        }
 
-const response = await fetch(
-  `/api/lesson-offers/${lessonOfferId}/applications`,
-  {
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-    cache: "no-store",
-  }
-);
+        const response = await fetch(
+          `/api/lesson-offers/${lessonOfferId}/applications`,
+          {
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+            },
+            cache: "no-store",
+          }
+        );
 
         const data = await response.json();
 
@@ -204,25 +205,25 @@ const response = await fetch(
     []
   );
 
-const loadOffer = useCallback(async () => {
-  try {
-    const idToken = liff.getIDToken();
+  const loadOffer = useCallback(async () => {
+    try {
+      const idToken = liff.getIDToken();
 
-    if (!idToken) {
-      throw new Error(
-        "LINEの本人確認情報を取得できません。再ログインしてください。"
-      );
-    }
-
-    const response = await fetch(
-      `/api/lesson-offers/${offerId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-        cache: "no-store",
+      if (!idToken) {
+        throw new Error(
+          "LINEの本人確認情報を取得できません。再ログインしてください。"
+        );
       }
-    );
+
+      const response = await fetch(
+        `/api/lesson-offers/${offerId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+          cache: "no-store",
+        }
+      );
 
       const data = await response.json();
 
@@ -312,25 +313,25 @@ const loadOffer = useCallback(async () => {
     setNotice("");
 
     try {
-const idToken = liff.getIDToken();
+      const idToken = liff.getIDToken();
 
-if (!idToken) {
-  throw new Error(
-    "LINEの本人確認情報を取得できません。再ログインしてください。"
-  );
-}
+      if (!idToken) {
+        throw new Error(
+          "LINEの本人確認情報を取得できません。再ログインしてください。"
+        );
+      }
 
-const response = await fetch(
-  `/api/lesson-offers/${offer.id}/applications`,
-  {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({ message: message.trim() }),
-  }
-);
+      const response = await fetch(
+        `/api/lesson-offers/${offer.id}/applications`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ message: message.trim() }),
+        }
+      );
 
       const data = await response.json();
 
@@ -354,12 +355,71 @@ const response = await fetch(
   }
 
   function handleEdit() {
-    if (!offer?.is_mine) {
-      setError("自分が募集したレッスンだけ編集できます");
+    if (!offer?.is_mine || offer.status !== "open") {
+      setError("募集中の自分のレッスンだけ編集できます");
       return;
     }
 
     router.push(`/performer/lesson/${offer.id}/edit`);
+  }
+
+  async function handleWithdraw() {
+    if (!offer || !offer.is_mine || offer.status !== "open" || withdrawing) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "このレッスン募集を取り下げますか？\n\n" +
+      "未成立の応募は見送りになります。\n" +
+      "マッチング成立済みのレッスンには影響しません。\n\n" +
+      "取り下げ後、この募集への新しい応募はできなくなります。"
+    );
+
+    if (!confirmed) return;
+
+    setWithdrawing(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const idToken = liff.getIDToken();
+
+      if (!idToken) {
+        throw new Error(
+          "LINEの本人確認情報を取得できません。再ログインしてください。"
+        );
+      }
+
+      const response = await fetch(
+        `/api/lesson-offers/${offer.id}/withdraw`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+          cache: "no-store",
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.error || "レッスン募集を取り下げできませんでした"
+        );
+      }
+
+      setNotice("レッスン募集を取り下げました。");
+      await loadOffer();
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "レッスン募集の取り下げに失敗しました"
+      );
+    } finally {
+      setWithdrawing(false);
+    }
   }
 
   if (loading) {
@@ -397,6 +457,13 @@ const response = await fetch(
     "演奏者";
 
   const isOpen = offer.status === "open";
+
+  const offerStatusLabel =
+    offer.status === "withdrawn"
+      ? "取り下げ済み"
+      : isOpen
+        ? "募集中"
+        : "募集終了";
 
   return (
     <main className="mx-auto max-w-xl space-y-4 p-4 pb-10">
@@ -444,7 +511,7 @@ const response = await fetch(
                 : "bg-gray-100 text-gray-600"
             }`}
           >
-            {isOpen ? "募集中" : "募集終了"}
+            {offerStatusLabel}
           </span>
         </div>
 
@@ -489,12 +556,14 @@ const response = await fetch(
             <p className="text-sm text-gray-500">開催エリア</p>
             <p>{offer.area || "未設定"}</p>
           </div>
+
           {offer.address && (
             <div>
               <p className="text-sm text-gray-500">詳しい開催住所</p>
               <p>{offer.address}</p>
             </div>
           )}
+
           <div>
             <p className="text-sm text-gray-500">開催日</p>
             <p>{formatDate(offer.lesson_date)}</p>
@@ -528,15 +597,31 @@ const response = await fetch(
           <section className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
             <p className="text-sm leading-6 text-amber-900">
               これはあなたが募集しているレッスンです。
-              {LESSON_FEATURE_ENABLED ? "募集内容を変更できます。" : "現在、編集機能は停止しています。"}
+              {isOpen
+                ? "募集中のレッスンは編集または取り下げができます。"
+                : offer.status === "withdrawn"
+                  ? "この募集は取り下げ済みです。"
+                  : "この募集は終了しています。"}
             </p>
-            {LESSON_FEATURE_ENABLED && (
+
+            {LESSON_FEATURE_ENABLED && isOpen && (
               <button
                 type="button"
                 onClick={handleEdit}
                 className="w-full rounded-xl bg-black px-4 py-3 font-bold text-white"
               >
                 ✏️ 募集内容を編集する
+              </button>
+            )}
+
+            {isOpen && (
+              <button
+                type="button"
+                onClick={handleWithdraw}
+                disabled={withdrawing}
+                className="w-full rounded-xl border border-red-300 bg-white px-4 py-3 font-bold text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {withdrawing ? "取り下げ中…" : "募集を取り下げる"}
               </button>
             )}
           </section>
@@ -715,7 +800,11 @@ const response = await fetch(
         </section>
       ) : (
         <section className="rounded-xl border bg-gray-50 p-4 text-sm text-gray-600">
-          {LESSON_FEATURE_ENABLED ? "このレッスンは現在応募できません。" : "レッスンの応募機能は現在停止しています。"}
+          {offer.status === "withdrawn"
+            ? "このレッスン募集は取り下げられました。"
+            : LESSON_FEATURE_ENABLED
+              ? "このレッスンは現在応募できません。"
+              : "レッスンの応募機能は現在停止しています。"}
         </section>
       )}
     </main>
