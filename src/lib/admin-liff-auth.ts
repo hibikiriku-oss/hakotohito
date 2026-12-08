@@ -23,6 +23,7 @@ const INITIALIZATION_TIMEOUT_MS = 15000;
 const REAUTH_STORAGE_KEY = "admin_liff_unauthorized_reload";
 
 let initializationPromise: Promise<void> | null = null;
+let initializationPath: string | null = null;
 let initializationAttempt = 0;
 
 async function initializeLiff(): Promise<void> {
@@ -35,8 +36,15 @@ async function initializeLiff(): Promise<void> {
     );
   }
 
-  if (!initializationPromise) {
+  const currentPath = window.location.pathname;
+
+  // 新しいページに移動した場合はLIFFを再初期化する
+  if (
+    !initializationPromise ||
+    initializationPath !== currentPath
+  ) {
     const attempt = ++initializationAttempt;
+    initializationPath = currentPath;
 
     const promise = liff
       .init({
@@ -46,6 +54,7 @@ async function initializeLiff(): Promise<void> {
       .catch((error) => {
         if (initializationAttempt === attempt) {
           initializationPromise = null;
+          initializationPath = null;
         }
         throw error;
       });
@@ -54,6 +63,8 @@ async function initializeLiff(): Promise<void> {
   }
 
   const currentPromise = initializationPromise;
+  const currentAttempt = initializationAttempt;
+
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   try {
@@ -71,8 +82,12 @@ async function initializeLiff(): Promise<void> {
       }),
     ]);
   } catch (error) {
-    if (initializationPromise === currentPromise) {
+    if (
+      initializationPromise === currentPromise &&
+      initializationAttempt === currentAttempt
+    ) {
       initializationPromise = null;
+      initializationPath = null;
       initializationAttempt++;
     }
 
