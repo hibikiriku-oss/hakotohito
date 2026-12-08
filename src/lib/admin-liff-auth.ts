@@ -1,4 +1,3 @@
-
 "use client";
 
 import liff from "@line/liff";
@@ -26,6 +25,50 @@ let initializationPromise: Promise<void> | null = null;
 let initializationPath: string | null = null;
 let initializationAttempt = 0;
 
+function decodeTokenTimes(token: string) {
+  try {
+    const payload = token.split(".")[1];
+
+    if (!payload) {
+      return { decoded: false };
+    }
+
+    const normalized = payload
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+
+    const decoded = atob(
+      normalized.padEnd(
+        normalized.length + ((4 - (normalized.length % 4)) % 4),
+        "="
+      )
+    );
+
+    const claims = JSON.parse(decoded) as {
+      iat?: number;
+      exp?: number;
+    };
+
+    const now = Math.floor(Date.now() / 1000);
+
+    return {
+      decoded: true,
+      issuedAt: claims.iat ?? null,
+      expiresAt: claims.exp ?? null,
+      remainingSeconds:
+        typeof claims.exp === "number"
+          ? claims.exp - now
+          : null,
+      tokenAgeSeconds:
+        typeof claims.iat === "number"
+          ? now - claims.iat
+          : null,
+    };
+  } catch {
+    return { decoded: false };
+  }
+}
+
 async function initializeLiff(): Promise<void> {
   const liffId = process.env.NEXT_PUBLIC_LIFF_ID;
 
@@ -38,7 +81,6 @@ async function initializeLiff(): Promise<void> {
 
   const currentPath = window.location.pathname;
 
-  // 新しいページに移動した場合はLIFFを再初期化する
   if (
     !initializationPromise ||
     initializationPath !== currentPath
@@ -46,16 +88,34 @@ async function initializeLiff(): Promise<void> {
     const attempt = ++initializationAttempt;
     initializationPath = currentPath;
 
+    const startedAt = Date.now();
+
     const promise = liff
       .init({
         liffId,
         withLoginOnExternalBrowser: true,
+      })
+      .then(() => {
+        console.info("[Admin LIFF診断] 初期化完了", {
+          path: currentPath,
+          durationMs: Date.now() - startedAt,
+          isLoggedIn: liff.isLoggedIn(),
+          isInClient: liff.isInClient(),
+        });
       })
       .catch((error) => {
         if (initializationAttempt === attempt) {
           initializationPromise = null;
           initializationPath = null;
         }
+
+        console.error("[Admin LIFF診断] 初期化失敗", {
+          path: currentPath,
+          durationMs: Date.now() - startedAt,
+          errorName:
+            error instanceof Error ? error.name : "UnknownError",
+        });
+
         throw error;
       });
 
@@ -107,6 +167,8 @@ async function initializeLiff(): Promise<void> {
 }
 
 export async function getAdminLiffIdToken(): Promise<string> {
+  const tokenRequestStartedAt = Date.now();
+
   await initializeLiff();
 
   if (!liff.isLoggedIn()) {
@@ -125,11 +187,22 @@ export async function getAdminLiffIdToken(): Promise<string> {
   const idToken = liff.getIDToken();
 
   if (!idToken) {
+    console.warn("[Admin LIFF診断] IDトークンを取得できませんでした", {
+      path: window.location.pathname,
+      elapsedMs: Date.now() - tokenRequestStartedAt,
+    });
+
     throw new AdminLiffAuthError(
       "LINEの本人確認情報を取得できません。LINEアプリから管理者画面を開き直してください。",
       "ID_TOKEN_MISSING"
     );
   }
+
+  console.info("[Admin LIFF診断] IDトークン取得", {
+    path: window.location.pathname,
+    elapsedMs: Date.now() - tokenRequestStartedAt,
+    ...decodeTokenTimes(idToken),
+  });
 
   return idToken;
 }
