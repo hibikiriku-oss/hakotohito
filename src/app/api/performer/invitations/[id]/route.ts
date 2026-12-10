@@ -8,6 +8,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -21,6 +22,8 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     const { id } = await context.params;
 
     if (!id) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 
 const supabase = createLazySupabaseClient(undefined);
 type Context = { params: Promise<{ id: string }> };
@@ -16,7 +17,11 @@ async function authenticate(request: NextRequest): Promise<AuthResult> {
   if (!verified) return { response: NextResponse.json({ error: "LINE本人確認に失敗しました" }, { status: 401 }) };
   const { data: user, error } = await supabase.from("users").select("id,user_type,account_status").eq("line_user_id", verified.userId).maybeSingle();
   if (error) throw error;
-  if (!user || user.account_status !== "active" || user.user_type !== "performer") return { response: NextResponse.json({ error: "有効な演奏者アカウントが必要です" }, { status: 403 }) };
+  if (!user || user.account_status !== "active") return { response: NextResponse.json({ error: "有効な演奏者アカウントが必要です" }, { status: 403 }) };
+  if (verified.userId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+    const role = await getAdminActiveRoleContextForIdentity(request, verified.userId, false);
+    if (!role.ok || role.role !== "performer" || role.userId !== user.id) return { response: role.ok ? NextResponse.json({ error: "演奏者ロールを選択してください" }, { status: 403 }) : role.response };
+  } else if (user.user_type !== "performer") return { response: NextResponse.json({ error: "有効な演奏者アカウントが必要です" }, { status: 403 }) };
   const { data: performer, error: performerError } = await supabase.from("performers").select("id").eq("user_id", user.id).maybeSingle();
   if (performerError) throw performerError;
   if (!performer) return { response: NextResponse.json({ error: "演奏者プロフィールが見つかりません" }, { status: 404 }) };

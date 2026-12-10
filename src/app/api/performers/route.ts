@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import { normalizeRequiredStringArray } from "@/lib/profile-input";
 import {
   getProxyOperationContextOrThrow,
@@ -359,14 +360,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Public performer registration may only create/update the primary performer role.
-    // A secondary performer profile for a facility-primary account is an admin-only
-    // dual-role configuration and must not be created through this self-service route.
-    if (user.user_type !== "performer") {
-      return privateJson(
-        { error: "演奏者プロフィールの新規登録は演奏者アカウントでのみ行えます" },
-        { status: 403 }
-      );
+    if (lineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const role = await getAdminActiveRoleContextForIdentity(request, lineUserId, false);
+      if (!role.ok || role.role !== "performer" || role.userId !== user.id) {
+        return privateJson({ error: "演奏者ロールを選択してください" }, { status: role.ok ? 403 : role.response.status });
+      }
+    } else if (user.user_type !== "performer") {
+      return privateJson({ error: "演奏者プロフィールの新規登録は演奏者アカウントでのみ行えます" }, { status: 403 });
     }
 
     // usersテーブルにアイコン設定を保存

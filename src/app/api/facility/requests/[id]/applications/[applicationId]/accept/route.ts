@@ -14,6 +14,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -101,6 +102,8 @@ export async function POST(
   }
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "facility");
+    if (adminRoleResponse) return adminRoleResponse;
     // ----------------------------------------
     // 1. パラメータ取得・UUID検証
     // ----------------------------------------

@@ -26,6 +26,7 @@ export default function FacilityHomePage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [proxyActive, setProxyActive] = useState(false);
   const [proxyStopping, setProxyStopping] = useState(false);
+  const [isAdminAccount, setIsAdminAccount] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,6 +75,12 @@ export default function FacilityHomePage() {
           throw new Error("LINEの本人確認情報を取得できません。再ログインしてください。");
         }
 
+        const adminRolesResponse = await fetch("/api/admin/account/roles", { headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store" });
+        const adminRoles = adminRolesResponse.ok ? await adminRolesResponse.json().catch(() => ({})) : null;
+        if (adminRoles && !cancelled) setIsAdminAccount(true);
+        const isAdminFacility = adminRoles?.activeRole === "facility";
+        if (adminRoles && !isAdminFacility) { window.location.replace("/admin/role-select"); return; }
+
         const cached = getHomeSession<UserProfile>("facility", idToken);
         if (cached) {
           setProfile(cached.profile);
@@ -118,7 +125,7 @@ export default function FacilityHomePage() {
           window.location.replace("/lobby");
           return;
         }
-        if (user.user_type !== "facility") {
+        if (user.user_type !== "facility" && !isAdminFacility) {
           if (user.user_type === "performer") {
             window.location.replace("/performer/home");
             return;
@@ -131,7 +138,7 @@ export default function FacilityHomePage() {
           picture_url: user.picture_url ?? null,
           avatar_type: user.avatar_type ?? "line",
           avatar_emoji: user.avatar_emoji ?? null,
-          user_type: user.user_type,
+          user_type: isAdminFacility ? "facility" : user.user_type,
           account_status: user.account_status,
         };
         if (!cancelled) setProfile(normalizedUser);
@@ -233,6 +240,7 @@ export default function FacilityHomePage() {
     <main className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto min-h-screen px-4 py-6">
         <AnnouncementTicker />
+        {isAdminAccount && <button type="button" onClick={() => window.location.assign("/admin/role-select")} className="mb-3 w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">管理者ロールを切り替える</button>}
         {proxyActive && (
           <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3">
             <div className="flex items-center justify-between gap-3">

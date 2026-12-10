@@ -9,6 +9,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,8 @@ export async function GET(
   }
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "facility");
+    if (adminRoleResponse) return adminRoleResponse;
     const { id: requestId } = await context.params;
 
     if (!UUID_REGEX.test(requestId)) {

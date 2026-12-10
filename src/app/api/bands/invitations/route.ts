@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import { drainLineNotificationOutbox } from "@/lib/line-notification-outbox";
 import {
   PROXY_SESSION_COOKIE,
@@ -90,13 +91,13 @@ async function getAuthenticatedPerformer(request: NextRequest) {
     };
   }
 
-  if (user.user_type !== "performer") {
-    return {
-      error: NextResponse.json(
-        { error: "演奏者アカウントでログインしてください" },
-        { status: 403 }
-      ),
-    };
+  if (verified.userId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+    const role = await getAdminActiveRoleContextForIdentity(request, verified.userId, false);
+    if (!role.ok || role.role !== "performer" || role.userId !== user.id) {
+      return { error: role.ok ? NextResponse.json({ error: "演奏者ロールを選択してください" }, { status: 403 }) : role.response };
+    }
+  } else if (user.user_type !== "performer") {
+    return { error: NextResponse.json({ error: "演奏者アカウントでログインしてください" }, { status: 403 }) };
   }
 
   const { data: performer, error: performerError } = await supabase

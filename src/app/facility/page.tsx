@@ -63,7 +63,11 @@ export default function FacilityPage() {
           window.location.replace("/lobby");
           return;
         }
-        if (accountData.user.user_type === "facility") {
+        const adminRolesResponse = await fetch("/api/admin/account/roles", { headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store" });
+        const adminRoles = adminRolesResponse.ok ? await adminRolesResponse.json().catch(() => ({})) : null;
+        const isAdminFacility = adminRoles?.activeRole === "facility";
+        if (adminRoles && !isAdminFacility) { window.location.replace("/admin/role-select"); return; }
+        if (accountData.user.user_type === "facility" || isAdminFacility) {
           const facilityResponse = await fetch("/api/facilities", {
             headers: { Authorization: `Bearer ${idToken}` },
             cache: "no-store",
@@ -88,7 +92,7 @@ export default function FacilityPage() {
           setLineUserId(lineProfile.userId);
           return;
         }
-        if (accountData.user.user_type === "performer") {
+        if (accountData.user.user_type === "performer" && !isAdminFacility) {
           window.location.replace("/performer/home");
           return;
         }

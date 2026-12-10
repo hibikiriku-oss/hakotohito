@@ -10,6 +10,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
@@ -27,6 +28,8 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     const { id } = await context.params;
 
     if (!id || !UUID_PATTERN.test(id)) {

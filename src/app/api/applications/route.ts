@@ -9,6 +9,7 @@ import {
   logProxyOperation,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
@@ -202,6 +203,8 @@ async function getPerformer(userId: string) {
 
 export async function GET(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     const requestId = request.nextUrl.searchParams.get("requestId");
 
     if (!requestId) {
@@ -300,6 +303,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     let body: unknown;
 
     try {

@@ -119,7 +119,11 @@ export default function PerformerPage() {
           window.location.replace("/lobby");
           return;
         }
-        if (accountData.user.user_type === "performer") {
+        const adminRolesResponse = await fetch("/api/admin/account/roles", { headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store" });
+        const adminRoles = adminRolesResponse.ok ? await adminRolesResponse.json().catch(() => ({})) : null;
+        const isAdminPerformer = adminRoles?.activeRole === "performer";
+        if (adminRoles && !isAdminPerformer) { window.location.replace("/admin/role-select"); return; }
+        if (accountData.user.user_type === "performer" || isAdminPerformer) {
           // 管理者承認とプロフィール登録は別工程。
           // 承認直後にプロフィール未登録のままホームへ進まないよう確認する。
           const performerResponse = await fetch("/api/performers/profile", {
@@ -136,7 +140,7 @@ export default function PerformerPage() {
           }
           // 404はプロフィール未登録。登録フォームを表示する。
         }
-        if (accountData.user.user_type === "facility") {
+        if (accountData.user.user_type === "facility" && !isAdminPerformer) {
           window.location.replace("/facility/home");
           return;
         }

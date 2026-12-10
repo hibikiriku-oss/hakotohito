@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import { getProxyOperationContextOrThrow, isSameOriginRequest, logProxyOperation } from "@/lib/proxy-operation";
 
 const supabase = createLazySupabaseClient(undefined);
@@ -75,7 +76,13 @@ async function getAuthenticatedUser(
     };
   }
 
-  return { userId: user.id, userType: user.user_type, proxyContext: null };
+  let userType = user.user_type;
+  if (verified.userId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+    const role = await getAdminActiveRoleContextForIdentity(request, verified.userId, true);
+    if (!role.ok) return { response: role.response };
+    userType = role.role;
+  }
+  return { userId: user.id, userType, proxyContext: null };
 }
 function getTargetEntityId(body: unknown, userType: string): string | null {
   const field = userType === "facility"

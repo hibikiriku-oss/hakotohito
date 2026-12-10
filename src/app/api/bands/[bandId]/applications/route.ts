@@ -12,6 +12,7 @@ import {
   type ProxyOperationContext,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -168,6 +169,8 @@ export async function GET(
   context: RouteContext
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     if (!supabase) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },
@@ -315,6 +318,8 @@ export async function POST(
   context: RouteContext
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     if (!supabase) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },

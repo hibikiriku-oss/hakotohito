@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import {
   PROXY_SESSION_COOKIE,
   getProxyOperationContext,
@@ -103,21 +104,23 @@ async function getFacilityUser(request: NextRequest) {
     };
   }
 
-  if (user.user_type !== "facility") {
-    return {
-      error: "施設ユーザーとして認証できません",
-      status: 403,
-      user: null,
-      proxyContext: null,
-    };
+  const adminLineUserId = process.env.ADMIN_LINE_USER_ID?.trim();
+  if (verified.userId === adminLineUserId) {
+    const adminRole = await getAdminActiveRoleContextForIdentity(request, verified.userId, false);
+    if (!adminRole.ok) {
+      return { error: "管理者ロールを確認できません。ロール選択画面から再度選択してください", status: adminRole.response.status, user: null, proxyContext: null };
+    }
+    if (adminRole.role !== "facility" || adminRole.userId !== user.id) {
+      return { error: "施設ロールを選択してください", status: 403, user: null, proxyContext: null };
+    }
+    return { error: null, status: 200, user: { ...user, user_type: "facility" }, proxyContext: null };
   }
 
-  return {
-    error: null,
-    status: 200,
-    user,
-    proxyContext: null,
-  };
+  if (user.user_type !== "facility") {
+    return { error: "施設ユーザーとして認証できません", status: 403, user: null, proxyContext: null };
+  }
+
+  return { error: null, status: 200, user, proxyContext: null };
 }
 
 // ========================================

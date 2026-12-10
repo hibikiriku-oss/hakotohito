@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import {
   PROXY_SESSION_COOKIE,
   getProxyOperationContext,
@@ -81,14 +82,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // 通常利用では有効な施設アカウントだけに許可する
-      if (normalUser.user_type !== "facility") {
-        return NextResponse.json(
-          { error: "施設アカウントのみ直接依頼できます" },
-          { status: 403 }
-        );
+      if (verified.userId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+        const role = await getAdminActiveRoleContextForIdentity(request, verified.userId, false);
+        if (!role.ok || role.role !== "facility" || role.userId !== normalUser.id) {
+          return role.ok ? NextResponse.json({ error: "施設ロールを選択してください" }, { status: 403 }) : role.response;
+        }
+      } else if (normalUser.user_type !== "facility") {
+        return NextResponse.json({ error: "施設アカウントのみ直接依頼できます" }, { status: 403 });
       }
-
       userId = normalUser.id;
     }
 

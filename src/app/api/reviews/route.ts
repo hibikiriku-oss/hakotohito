@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import { verifyLineIdToken } from "@/lib/line-auth";
 
 export const runtime = "nodejs";
@@ -84,6 +85,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    let activeRole = user.user_type as "performer" | "facility";
+    if (lineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const roleContext = await getAdminActiveRoleContextForIdentity(request, lineUserId, true);
+      if (!roleContext.ok) return jsonResponse({ error: "利用するロールを選択してください" }, roleContext.response.status);
+      activeRole = roleContext.role;
+    }
+
     const { data: match, error: matchError } = await supabase
       .from("matches")
       .select(`
@@ -122,7 +130,7 @@ export async function GET(request: NextRequest) {
     let isParticipant = false;
     let revieweeId: string | null = null;
 
-    if (user.user_type === "performer") {
+    if (activeRole === "performer") {
       if (performerUserId === user.id) {
         isParticipant = true;
 
@@ -150,7 +158,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    if (user.user_type === "facility") {
+    if (activeRole === "facility") {
       const { data: requestData, error: requestError } =
         await supabase
           .from("performance_requests")
@@ -304,6 +312,13 @@ export async function POST(request: NextRequest) {
     }
 
     // 評価対象と権限を確認
+    let activeRole = user.user_type as "performer" | "facility";
+    if (lineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const roleContext = await getAdminActiveRoleContextForIdentity(request, lineUserId, true);
+      if (!roleContext.ok) return jsonResponse({ error: "利用するロールを選択してください" }, roleContext.response.status);
+      activeRole = roleContext.role;
+    }
+
     const { data: match, error: matchError } = await supabase
       .from("matches")
       .select(`
@@ -340,7 +355,7 @@ export async function POST(request: NextRequest) {
     const performerUserId = performer.user_id;
     let revieweeId: string | null = null;
 
-    if (user.user_type === "performer") {
+    if (activeRole === "performer") {
       if (performerUserId !== user.id) {
         return jsonResponse(
           { error: "このマッチングを評価する権限がありません" },
@@ -377,7 +392,7 @@ export async function POST(request: NextRequest) {
       }
 
       revieweeId = facility.user_id;
-    } else if (user.user_type === "facility") {
+    } else if (activeRole === "facility") {
       const { data: requestData, error: requestError } =
         await supabase
           .from("performance_requests")

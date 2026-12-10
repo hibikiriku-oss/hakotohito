@@ -9,6 +9,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 const supabase = createLazySupabaseClient(undefined);
 
 const UUID_PATTERN =
@@ -19,6 +20,8 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     const hasProxyCookie = request.cookies.has(PROXY_SESSION_COOKIE);
     const proxyContext = await getProxyOperationContext(request);
 

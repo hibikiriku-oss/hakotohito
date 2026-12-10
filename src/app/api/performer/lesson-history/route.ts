@@ -8,10 +8,13 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 const supabase = createLazySupabaseClient(undefined);
 
 export async function GET(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     // ----------------------------------------
     // 1. 通常LINE認証または管理者代理セッション
     // ----------------------------------------

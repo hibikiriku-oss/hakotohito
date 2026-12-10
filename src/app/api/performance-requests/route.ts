@@ -4,6 +4,7 @@ import { createLazySupabaseClient } from "@/lib/supabase-server";
 import Holidays from "date-holidays";
 import { areaMatches } from "@/lib/area-matching";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import {
   PROXY_SESSION_COOKIE,
   getProxyOperationContext,
@@ -313,6 +314,7 @@ export async function GET(request: NextRequest) {
     // 代理操作では対象ユーザーIDを使用し、管理者のLINE IDは使用しません。
     // 通常ログインでは従来どおりLINE IDトークンで本人確認します。
     let userId: string | null = proxy?.targetUserId ?? null;
+    let authenticatedLineUserId: string | null = null;
 
     if (!proxy) {
       const authorization = request.headers.get("authorization");
@@ -332,6 +334,7 @@ export async function GET(request: NextRequest) {
           );
         }
 
+        authenticatedLineUserId = verified.userId;
         const { data: user, error: userError } = await supabase
           .from("users")
           .select("id")
@@ -347,9 +350,12 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const canViewPerformerDetails = userId
-      ? await isPerformerUser(userId)
-      : false;
+    let canViewPerformerDetails = userId ? await isPerformerUser(userId) : false;
+    if (authenticatedLineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const role = await getAdminActiveRoleContextForIdentity(request, authenticatedLineUserId!, false);
+      if (!role.ok) return role.response;
+      canViewPerformerDetails = role.role === "performer";
+    }
 
     const performerAreas =
       canViewPerformerDetails && userId
@@ -908,6 +914,7 @@ export async function POST(request: NextRequest) {
     // 代理操作では対象ユーザーIDを使用します。
     // 通常ログインでは従来どおりLINE IDトークンで本人確認します。
     let userId: string | null = proxy?.targetUserId ?? null;
+    let authenticatedLineUserId: string | null = null;
 
     if (!proxy) {
       const authorization = request.headers.get("authorization");
@@ -935,6 +942,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      authenticatedLineUserId = verified.userId;
       const { data: user, error: userError } = await supabase
         .from("users")
         .select("id")
@@ -976,11 +984,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!user || user.user_type !== "facility") {
-      return NextResponse.json(
-        { error: "有効な施設アカウントが見つかりません" },
-        { status: 404 }
-      );
+    if (!user) {
+      return NextResponse.json({ error: "有効な施設アカウントが見つかりません" }, { status: 404 });
+    }
+    if (authenticatedLineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const role = await getAdminActiveRoleContextForIdentity(request, authenticatedLineUserId!, false);
+      if (!role.ok || role.role !== "facility" || role.userId !== user.id) return role.ok ? NextResponse.json({ error: "施設ロールを選択してください" }, { status: 403 }) : role.response;
+    } else if (!proxy && user.user_type !== "facility") {
+      return NextResponse.json({ error: "有効な施設アカウントが見つかりません" }, { status: 404 });
     }
 
     const { data: facility, error: facilityError } = await supabase

@@ -8,6 +8,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -121,6 +122,8 @@ async function getAuthenticatedPerformer(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     if (!supabase) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },
@@ -281,6 +284,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     if (!supabase) {
       return privateJson(
         { error: "サーバーの設定に問題があります" },

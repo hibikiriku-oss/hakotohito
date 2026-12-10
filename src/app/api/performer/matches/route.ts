@@ -8,6 +8,7 @@ import {
   proxyUnauthorizedResponse,
 } from "@/lib/proxy-operation";
 
+import { enforceAdminRoleForRequest } from "@/lib/admin-role-context";
 function privateJson(body: unknown, init?: ResponseInit) {
   const headers = new Headers(init?.headers);
   headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -79,6 +80,8 @@ const MATCH_SELECT = `
 
 export async function GET(request: NextRequest) {
   try {
+    const adminRoleResponse = await enforceAdminRoleForRequest(request, "performer");
+    if (adminRoleResponse) return adminRoleResponse;
     // ----------------------------------------
     // 1. 通常LINE認証または管理者代理セッション
     // ----------------------------------------

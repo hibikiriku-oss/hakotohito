@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineIdToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import {
   getProxyOperationContextOrThrow,
   isSameOriginRequest,
@@ -16,7 +17,7 @@ type Context = {
   params: Promise<{ id: string }>;
 };
 
-async function getFacilityByLineUserId(lineUserId: string) {
+async function getFacilityByLineUserId(request: NextRequest, lineUserId: string) {
   const { data: user, error: userError } = await supabase
     .from("users")
     .select("id, user_type")
@@ -24,9 +25,11 @@ async function getFacilityByLineUserId(lineUserId: string) {
     .eq("account_status", "active")
     .maybeSingle();
 
-  if (userError || !user || user.user_type !== "facility") {
-    return null;
-  }
+  if (userError || !user) return null;
+  if (lineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+    const role = await getAdminActiveRoleContextForIdentity(request, lineUserId, false);
+    if (!role.ok || role.role !== "facility" || role.userId !== user.id) return null;
+  } else if (user.user_type !== "facility") return null;
 
   const { data: facility, error: facilityError } = await supabase
     .from("facilities")
@@ -120,7 +123,7 @@ export async function GET(
 
       viewerType = user.user_type;
       if (viewerType === "facility") {
-        facility = await getFacilityByLineUserId(verified.userId);
+        facility = await getFacilityByLineUserId(request, verified.userId);
         if (!facility) {
           return NextResponse.json(
             { error: "施設プロフィールが見つかりません" },
@@ -295,7 +298,7 @@ export async function PATCH(
         );
       }
 
-      facility = await getFacilityByLineUserId(verified.userId);
+      facility = await getFacilityByLineUserId(request, verified.userId);
       if (!facility) {
         return NextResponse.json({ error: "施設ユーザーとして認証できません" }, { status: 403 });
       }
@@ -719,7 +722,7 @@ export async function DELETE(
         );
       }
 
-      const facility = await getFacilityByLineUserId(verified.userId);
+      const facility = await getFacilityByLineUserId(request, verified.userId);
 
       if (!facility) {
         return NextResponse.json(

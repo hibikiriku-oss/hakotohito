@@ -179,6 +179,7 @@ export default function PerformerHomePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isAdminAccount, setIsAdminAccount] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,7 +259,7 @@ export default function PerformerHomePage() {
           }
 
           if (!cancelled) {
-            setProfile(profileData.user as UserProfile);
+            setProfile({ ...(profileData.user as UserProfile), user_type: "performer" });
             setCoinBalance(Number(coinData.coinBalance ?? 0));
           }
 
@@ -288,6 +289,13 @@ export default function PerformerHomePage() {
             "LINEのアクセストークンを取得できません。再ログインしてください。"
           );
         }
+
+        const idToken = liff.getIDToken();
+        const adminRolesResponse = idToken ? await fetch("/api/admin/account/roles", { headers: { Authorization: `Bearer ${idToken}` }, cache: "no-store" }) : null;
+        const adminRoles = adminRolesResponse?.ok ? await adminRolesResponse.json().catch(() => ({})) : null;
+        if (adminRoles && !cancelled) setIsAdminAccount(true);
+        const isAdminPerformer = adminRoles?.activeRole === "performer";
+        if (adminRoles && !isAdminPerformer) { window.location.replace("/admin/role-select"); return; }
 
         const cached = getHomeSession<UserProfile>(
           "performer",
@@ -374,7 +382,7 @@ export default function PerformerHomePage() {
           return;
         }
 
-        if (profileData.user.user_type !== "performer") {
+        if (profileData.user.user_type !== "performer" && !isAdminPerformer) {
           if (profileData.user.user_type === "facility") {
             window.location.replace("/facility/home");
             return;
@@ -404,7 +412,7 @@ export default function PerformerHomePage() {
           );
         }
 
-        const user = profileData.user as UserProfile;
+        const user = { ...(profileData.user as UserProfile), user_type: isAdminPerformer ? "performer" as const : profileData.user.user_type };
 
         if (!cancelled) {
           setProfile(user);
@@ -519,6 +527,7 @@ export default function PerformerHomePage() {
     <main className="min-h-screen bg-gray-50">
       <div className="mx-auto min-h-screen max-w-md px-4 py-6">
         <AnnouncementTicker />
+        {isAdminAccount && <button type="button" onClick={() => window.location.assign("/admin/role-select")} className="mb-3 w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">管理者ロールを切り替える</button>}
 
         <header className="pt-2">
           <div className="flex items-start justify-between gap-3">

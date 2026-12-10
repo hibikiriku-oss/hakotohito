@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLazySupabaseClient } from "@/lib/supabase-server";
 import { verifyLineBearerToken } from "@/lib/line-auth";
+import { getAdminActiveRoleContextForIdentity } from "@/lib/admin-role-context";
 import {
   PROXY_SESSION_COOKIE,
   getProxyOperationContext,
@@ -31,6 +32,7 @@ export async function GET(request: NextRequest) {
     }
 
     let userId: string;
+    let authenticatedLineUserId: string | null = null;
 
     if (proxyContext) {
       if (proxyContext.targetRole !== "performer") {
@@ -88,6 +90,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
+      authenticatedLineUserId = verified.userId;
       const { data: user, error: userError } = await supabase
         .from("users")
         .select("id")
@@ -108,6 +111,13 @@ export async function GET(request: NextRequest) {
       }
 
       userId = user.id;
+    }
+
+    if (authenticatedLineUserId && authenticatedLineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const adminRole = await getAdminActiveRoleContextForIdentity(request, authenticatedLineUserId, false);
+      if (!adminRole.ok || adminRole.role !== "performer" || adminRole.userId !== userId) {
+        return privateJson({ error: "演奏者ロールを選択してください" }, { status: adminRole.ok ? 403 : adminRole.response.status });
+      }
     }
 
     const { data: performer, error: performerError } = await supabase
@@ -185,6 +195,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     let userId: string;
+    let authenticatedLineUserId: string | null = null;
 
     if (proxyContext) {
       if (proxyContext.targetRole !== "performer") {
@@ -249,6 +260,7 @@ export async function PATCH(request: NextRequest) {
         );
       }
 
+      authenticatedLineUserId = verified.userId;
       const { data: user, error: userError } = await supabase
         .from("users")
         .select("id")
@@ -269,6 +281,13 @@ export async function PATCH(request: NextRequest) {
       }
 
       userId = user.id;
+    }
+
+    if (authenticatedLineUserId && authenticatedLineUserId === process.env.ADMIN_LINE_USER_ID?.trim()) {
+      const adminRole = await getAdminActiveRoleContextForIdentity(request, authenticatedLineUserId, false);
+      if (!adminRole.ok || adminRole.role !== "performer" || adminRole.userId !== userId) {
+        return privateJson({ error: "演奏者ロールを選択してください" }, { status: adminRole.ok ? 403 : adminRole.response.status });
+      }
     }
 
     let body: Record<string, unknown>;
@@ -364,7 +383,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     // 通常利用者は従来どおり既存プロフィールの更新のみ
-    if (!proxyContext && !performer) {
+    if (!proxyContext && !performer && authenticatedLineUserId !== process.env.ADMIN_LINE_USER_ID?.trim()) {
       return privateJson(
         { error: "演奏者プロフィールが見つかりません" },
         { status: 404 }

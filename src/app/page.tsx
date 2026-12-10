@@ -55,6 +55,26 @@ export default function Home() {
           );
         }
 
+        // 管理者は一般ユーザーの単一 user_type ではなく、専用ロール選択画面へ進む。
+        const adminRoleResponse = await fetch("/api/admin/account/roles", {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (adminRoleResponse.ok) {
+          window.location.replace("/admin/role-select");
+          return;
+        }
+
+        if (
+          adminRoleResponse.status !== 401 &&
+          adminRoleResponse.status !== 403
+        ) {
+          throw new Error(
+            "管理者権限の確認に失敗しました。時間をおいて再度お試しください。"
+          );
+        }
+
         // 登録済みの有効アカウントを確認
         const response = await fetch("/api/users", {
           method: "GET",
