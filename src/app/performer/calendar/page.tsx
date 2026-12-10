@@ -89,7 +89,7 @@ export default function PerformerCalendarPage() {
   const exportIcs = () => {
     const upcoming = events.filter(e => e.date >= todayInJapan());
     if (!upcoming.length) { setError("書き出せる今後の予定がありません。"); return; }
-    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Hakotohito//Calendar//JA", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MMatch//Calendar//JA", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
     for (const event of upcoming) {
       const start = icsDate(event.date, event.start);
       const endTime = event.end || (() => { const [hour, minute] = event.start.split(":").map(Number); const total = (hour * 60 + minute + 60) % (24 * 60); return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`; })();
@@ -101,7 +101,7 @@ export default function PerformerCalendarPage() {
     lines.push("END:VCALENDAR");
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(blob); const anchor = document.createElement("a");
-    anchor.href = url; anchor.download = `hakotohito-calendar-${monthKey(month)}.ics`; anchor.click(); URL.revokeObjectURL(url);
+    anchor.href = url; anchor.download = `mmatch-calendar-${monthKey(month)}.ics`; anchor.click(); URL.revokeObjectURL(url);
   };
 
   return <main className="mx-auto min-h-screen max-w-3xl px-4 py-6 text-gray-900">

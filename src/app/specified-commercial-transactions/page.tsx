@@ -1,8 +1,8 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "特定商取引法に基づく表記 | Hakotohito",
-  description: "Hakotohitoのコイン販売に関する特定商取引法に基づく表示です。",
+  title: "特定商取引法に基づく表記 | MMatch",
+  description: "MMatchのコイン販売に関する特定商取引法に基づく表示です。",
 };
 
 const rows = [
@@ -26,11 +26,11 @@ export default function SpecifiedCommercialTransactionsPage() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-3xl px-5 py-8 text-gray-900">
       <header className="mb-8 border-b border-gray-200 pb-5">
-        <p className="text-xs font-semibold tracking-widest text-gray-500">HAKOTOHITO</p>
+        <p className="text-xs font-semibold tracking-widest text-gray-500">MMatch</p>
         <h1 className="mt-2 text-2xl font-bold">特定商取引法に基づく表記</h1>
         <p className="mt-3 text-sm leading-6 text-gray-600">最終更新日：2026年11月23日</p>
       </header>
-      <p className="mb-6 text-sm leading-7 text-gray-700">本ページは、Hakotohitoにおける有償コインの販売条件を表示するものです。</p>
+      <p className="mb-6 text-sm leading-7 text-gray-700">本ページは、MMatchにおける有償コインの販売条件を表示するものです。</p>
       <dl className="divide-y divide-gray-200 border-y border-gray-200">
         {rows.map(([label, value]) => (
           <div key={label} className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[12rem_1fr] sm:gap-5">

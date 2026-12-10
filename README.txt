@@ -1,7 +1,7 @@
-Hakotohito V48 integrated candidate package
+MMatch V48 integrated candidate package
 
 Status: NOT APPROVED FOR PRODUCTION APPLICATION.
-Baseline: Hakotohito V47.1 candidate source, integrated with V48 changes through 2026-11-22.
+Baseline: MMatch V47.1 candidate source, integrated with V48 changes through 2026-11-22.
 
 This ZIP is a full project candidate, not an src-only overlay. It contains:
 - src/ application source

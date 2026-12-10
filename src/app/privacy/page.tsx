@@ -1,14 +1,14 @@
 ﻿import Link from "next/link";
 
 export const metadata = {
-  title: "プライバシーポリシー | Hakotohito",
-  description: "Hakotohitoにおける個人情報の取扱いについて定めています。",
+  title: "プライバシーポリシー | MMatch",
+  description: "MMatchにおける個人情報の取扱いについて定めています。",
 };
 
 const sections = [
   {
     title: "第1条（基本方針）",
-    body: "Hakotohito（以下「本サービス」といいます。）の運営者は、利用者の個人情報の重要性を認識し、個人情報の保護に関する法律その他の関係法令を遵守し、適切に取り扱います。",
+    body: "MMatch（以下「本サービス」といいます。）の運営者は、利用者の個人情報の重要性を認識し、個人情報の保護に関する法律その他の関係法令を遵守し、適切に取り扱います。",
   },
   {
     title: "第2条（取得する情報）",
@@ -76,12 +76,12 @@ export default function PrivacyPage() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-3xl px-5 py-8 text-gray-900">
       <header className="mb-8 border-b border-gray-200 pb-5">
-        <p className="text-xs font-semibold tracking-widest text-gray-500">HAKOTOHITO</p>
+        <p className="text-xs font-semibold tracking-widest text-gray-500">MMatch</p>
         <h1 className="mt-2 text-2xl font-bold">プライバシーポリシー</h1>
         <p className="mt-3 text-sm leading-6 text-gray-600">最終更新日：2026年12月2日</p>
       </header>
       <p className="mb-6 text-sm leading-7 text-gray-700">
-        本ポリシーは、Hakotohitoにおける利用者の個人情報および関連情報の取扱いについて定めるものです。
+        本ポリシーは、MMatchにおける利用者の個人情報および関連情報の取扱いについて定めるものです。
       </p>
       <div className="space-y-7">
         {sections.map((section) => (

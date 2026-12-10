@@ -15,7 +15,7 @@ export default function LegalFooter() {
           特定商取引法に基づく表記
         </Link>
       </nav>
-      <p className="mt-4 text-[11px] text-gray-400">© Hakotohito</p>
+      <p className="mt-4 text-[11px] text-gray-400">© MMatch</p>
     </footer>
   );
 }

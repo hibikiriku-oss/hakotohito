@@ -264,7 +264,7 @@ export async function POST(request: NextRequest) {
           p_coin_rate_yen: settings.yenPerCoin,
           p_generation: settings.generation,
           p_request_key: requestKey,
-          p_description: `Hakotohitoコイン ${coins}コイン購入`,
+          p_description: `MMatchコイン ${coins}コイン購入`,
           p_metadata: {
             terms_version: TERMS_VERSION, terms_accepted: true,
             terms_accepted_at: new Date().toISOString(), payer_line_user_id: user.lineUserId,
@@ -318,7 +318,7 @@ export async function POST(request: NextRequest) {
     params.set("payment_method_types[0]", "card");
     params.set("line_items[0][price_data][currency]", "jpy");
     params.set("line_items[0][price_data][unit_amount]", String(order.amount_jpy));
-    params.set("line_items[0][price_data][product_data][name]", "Hakotohito コイン購入");
+    params.set("line_items[0][price_data][product_data][name]", "MMatch コイン購入");
     params.set("line_items[0][price_data][product_data][description]", `${order.coin_amount}コイン`);
     params.set("line_items[0][quantity]", "1");
     params.set("client_reference_id", order.id);

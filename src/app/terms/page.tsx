@@ -1,12 +1,12 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "利用規約 | Hakotohito",
-  description: "Hakotohitoのサービス利用条件を定める利用規約です。",
+  title: "利用規約 | MMatch",
+  description: "MMatchのサービス利用条件を定める利用規約です。",
 };
 
 const sections = [
-  { title: "第1条（適用）", body: "本利用規約（以下「本規約」といいます。）は、Hakotohito（以下「本サービス」といいます。）の利用条件を定めるものです。利用者は、本規約に同意したうえで本サービスを利用するものとします。" },
+  { title: "第1条（適用）", body: "本利用規約（以下「本規約」といいます。）は、MMatch（以下「本サービス」といいます。）の利用条件を定めるものです。利用者は、本規約に同意したうえで本サービスを利用するものとします。" },
   { title: "第2条（定義）", body: "「利用者」とは、本規約に同意して本サービスを利用する個人または法人をいいます。「演奏者」とは演奏等を提供する利用者を、「施設」とは演奏等を依頼する利用者をいいます。「コイン」とは、本サービス内で運営者所定の機能・手数料等に利用できるアプリ内単位をいいます。" },
   { title: "第3条（アカウント）", body: "利用者は、LINEアカウント等、運営者が指定する方法で本人確認・ログインを行い、正確かつ最新の情報を登録するものとします。アカウントの管理および当該アカウントを通じて行われた行為については、利用者が責任を負います。登録情報に変更があった場合は、速やかに本サービス所定の方法で更新してください。" },
   { title: "第4条（本サービスの内容）", body: "本サービスは、演奏者と施設との募集、応募、依頼、マッチング、連絡その他これらに関連する機能を提供します。利用可能な機能、利用条件および手数料は、各画面に表示する内容および本規約に従うものとします。運営者は、利用者間の契約の当事者または代理人となるものではなく、個別の演奏・レッスン等の契約条件、履行、品質および代金の支払については、当該利用者間で確認・合意してください。" },
@@ -34,11 +34,11 @@ export default function TermsPage() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-3xl px-5 py-8 text-gray-900">
       <header className="mb-8 border-b border-gray-200 pb-5">
-        <p className="text-xs font-semibold tracking-widest text-gray-500">HAKOTOHITO</p>
+        <p className="text-xs font-semibold tracking-widest text-gray-500">MMatch</p>
         <h1 className="mt-2 text-2xl font-bold">利用規約</h1>
         <p className="mt-3 text-sm leading-6 text-gray-600">最終更新日：2026年11月23日</p>
       </header>
-      <p className="mb-6 whitespace-pre-line text-sm leading-7">本規約は、Hakotohitoの利用に関する条件を定めるものです。コインの購入前に、第7条および<Link href="/specified-commercial-transactions" className="underline underline-offset-4">特定商取引法に基づく表記</Link>も必ずご確認ください。</p>
+      <p className="mb-6 whitespace-pre-line text-sm leading-7">本規約は、MMatchの利用に関する条件を定めるものです。コインの購入前に、第7条および<Link href="/specified-commercial-transactions" className="underline underline-offset-4">特定商取引法に基づく表記</Link>も必ずご確認ください。</p>
       <div className="space-y-7">
         {sections.map((section) => (
           <section key={section.title}>
