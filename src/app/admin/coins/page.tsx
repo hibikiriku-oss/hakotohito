@@ -107,7 +107,6 @@ export default function AdminCoinsPage() {
   const [proxyStarting, setProxyStarting] = useState<
     "facility" | "performer" | null
   >(null);
-  const [switchingAccount, setSwitchingAccount] = useState(false);
 
   /**
    * 401の場合だけ、LIFFの再初期化を1回試みる。
@@ -144,74 +143,6 @@ export default function AdminCoinsPage() {
     setIdToken(token);
     return headers;
   }, []);
-
-  const switchOwnAccountToFacility = async () => {
-    if (!idToken || switchingAccount) return;
-
-    const confirmed = window.confirm(
-      "この管理者アカウントの主種別を「演奏者」から「施設」に切り替えます。\n\n" +
-        "ユーザーID、LINE ID、コイン残高、演奏者プロフィール、応募・マッチング・チャット履歴は保持されます。\n" +
-        "切り替え後は施設プロフィール登録へ進みます。管理者権限は維持されます。\n\n" +
-        "実行してよろしいですか？"
-    );
-
-    if (!confirmed) return;
-
-    setSwitchingAccount(true);
-    setError("");
-    setNotice("");
-
-    try {
-      const headers = await getAuthorizationHeaders();
-
-      const response = await fetch(
-        "/api/admin/account/switch-to-facility",
-        {
-          method: "POST",
-          headers,
-          cache: "no-store",
-        }
-      );
-
-      const data = await response.json().catch(() => ({}));
-
-      if (response.status === 401) {
-        handleUnauthorized();
-        return;
-      }
-
-      if (!response.ok || data.success !== true) {
-        const blockers = Array.isArray(data.blockers)
-          ? data.blockers.filter(
-              (item: unknown) => typeof item === "string"
-            )
-          : [];
-
-        const blockerText =
-          blockers.length > 0
-            ? `\n\n切り替えを停止した項目：\n・${blockers.join("\n・")}`
-            : "";
-
-        throw new Error(
-          `${data.error || "アカウントの切り替えに失敗しました。"}${blockerText}`
-        );
-      }
-
-      window.alert(
-        "施設アカウントへ切り替えました。施設プロフィールを登録してください。"
-      );
-
-      window.location.assign("/facility");
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "アカウントの切り替えに失敗しました。"
-      );
-    } finally {
-      setSwitchingAccount(false);
-    }
-  };
 
   const startProxyOperation = async (
     role: "facility" | "performer"
@@ -762,20 +693,6 @@ export default function AdminCoinsPage() {
                 : "演奏者アカウントで操作"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => void switchOwnAccountToFacility()}
-              disabled={
-                !idToken ||
-                switchingAccount ||
-                proxyStarting !== null
-              }
-              className="inline-flex rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900 disabled:opacity-50"
-            >
-              {switchingAccount
-                ? "切り替え中..."
-                : "管理者自身を施設アカウントへ切り替え"}
-            </button>
           </div>
         </header>
 
