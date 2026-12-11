@@ -41,11 +41,18 @@ export async function POST(request: NextRequest) {
     );
 
     if (error) {
-      console.error("退会処理エラー:", error);
+      console.error("退会処理エラー:", error.code ?? "UNKNOWN");
+      const databaseMessage =
+        typeof error.message === "string" ? error.message : "";
+      const blockerPrefix = "WITHDRAWAL_BLOCKED:";
+      const blockerIndex = databaseMessage.indexOf(blockerPrefix);
+      const safeBlockerMessage = blockerIndex >= 0
+        ? databaseMessage.slice(blockerIndex + blockerPrefix.length).split("\n")[0].trim()
+        : null;
       return NextResponse.json(
         {
-          error:
-            "退会処理を完了できませんでした。進行中の取引がないことを確認し、時間をおいて再度お試しください。",
+          error: safeBlockerMessage ||
+            "退会処理を完了できませんでした。未処理の取引がないことを確認して再度お試しください。",
         },
         { status: 409 }
       );
