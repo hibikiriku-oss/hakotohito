@@ -1,3 +1,4 @@
+
 import "server-only";
 
 export type StripeObject = Record<string, unknown>;
@@ -76,10 +77,40 @@ export function isStripeConfigurationReady(): boolean {
 }
 
 export class StripeRequestError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly type?: string,
+    public readonly code?: string,
+    public readonly param?: string,
+    public readonly requestId?: string,
+  ) {
     super(message);
     this.name = "StripeRequestError";
   }
+}
+
+type StripeErrorPayload = {
+  error?: {
+    message?: string;
+    type?: string;
+    code?: string;
+    param?: string;
+  };
+};
+
+function createStripeRequestError(
+  payload: StripeErrorPayload,
+  response: Response,
+): StripeRequestError {
+  return new StripeRequestError(
+    payload.error?.message || `Stripe API error (${response.status})`,
+    response.status,
+    payload.error?.type,
+    payload.error?.code,
+    payload.error?.param,
+    response.headers.get("request-id") || undefined,
+  );
 }
 
 export async function stripeRequest<T extends StripeObject>(
@@ -101,11 +132,9 @@ export async function stripeRequest<T extends StripeObject>(
     body: params.toString(),
     cache: "no-store",
   });
-  const payload = (await response.json()) as T & {
-    error?: { message?: string };
-  };
+  const payload = (await response.json()) as T & StripeErrorPayload;
   if (!response.ok) {
-    throw new StripeRequestError(payload.error?.message || `Stripe API error (${response.status})`, response.status);
+    throw createStripeRequestError(payload, response);
   }
   return payload;
 }
@@ -125,7 +154,6 @@ export function getAppBaseUrl(): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
-
 export async function stripeGet<T extends StripeObject>(path: string): Promise<T> {
   const secret = process.env.STRIPE_SECRET_KEY;
   if (!secret) throw new Error("STRIPE_SECRET_KEY が設定されていません。");
@@ -136,9 +164,9 @@ export async function stripeGet<T extends StripeObject>(path: string): Promise<T
     headers: { Authorization: `Bearer ${secret}` },
     cache: "no-store",
   });
-  const payload = (await response.json()) as T & { error?: { message?: string } };
+  const payload = (await response.json()) as T & StripeErrorPayload;
   if (!response.ok) {
-    throw new StripeRequestError(payload.error?.message || `Stripe API error (${response.status})`, response.status);
+    throw createStripeRequestError(payload, response);
   }
   return payload;
 }

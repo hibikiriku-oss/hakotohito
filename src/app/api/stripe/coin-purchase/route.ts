@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyLineBearerToken } from "@/lib/line-auth";
@@ -371,10 +372,17 @@ export async function POST(request: NextRequest) {
       ...(reusedPendingOrder ? { coins: order.coin_amount, amountJpy: order.amount_jpy, coinRateYen: order.coin_rate_yen } : {}),
     }, { headers: noStore });
   } catch (error) {
-    const message = error instanceof StripeRequestError
-      ? `Stripe決済を開始できませんでした（${error.status}）。`
-      : error instanceof Error ? error.message : "UnknownError";
-    console.error("Stripe coin purchase error:", message);
+    if (error instanceof StripeRequestError) {
+      console.error("Stripe coin purchase error:", {
+        status: error.status,
+        type: error.type ?? null,
+        code: error.code ?? null,
+        param: error.param ?? null,
+        requestId: error.requestId ?? null,
+      });
+    } else {
+      console.error("Stripe coin purchase error:", error instanceof Error ? error.message : "UnknownError");
+    }
     return NextResponse.json({ error: "コイン購入を開始できませんでした。時間をおいて再試行してください。" }, { status: 500, headers: noStore });
   }
 }
