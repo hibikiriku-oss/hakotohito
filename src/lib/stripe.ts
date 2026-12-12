@@ -102,9 +102,24 @@ export async function stripeRequest<T extends StripeObject>(
     cache: "no-store",
   });
   const payload = (await response.json()) as T & {
-    error?: { message?: string };
+    error?: {
+      type?: string;
+      code?: string;
+      param?: string;
+      message?: string;
+    };
   };
   if (!response.ok) {
+    // Log only Stripe's structured error diagnostics. Never log request params,
+    // authorization headers, client secrets, or Checkout URLs.
+    console.error("Stripe API request failed", {
+      status: response.status,
+      type: typeof payload.error?.type === "string" ? payload.error.type.slice(0, 100) : undefined,
+      code: typeof payload.error?.code === "string" ? payload.error.code.slice(0, 100) : undefined,
+      param: typeof payload.error?.param === "string" ? payload.error.param.slice(0, 100) : undefined,
+      message: typeof payload.error?.message === "string" ? payload.error.message.slice(0, 300) : undefined,
+      requestId: response.headers.get("request-id")?.slice(0, 100) ?? undefined,
+    });
     throw new StripeRequestError(payload.error?.message || `Stripe API error (${response.status})`, response.status);
   }
   return payload;
