@@ -373,6 +373,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof StripeRequestError) {
       console.error("Stripe coin purchase error:", {
+        message: error.message,
         status: error.status,
         type: error.type ?? null,
         code: error.code ?? null,
